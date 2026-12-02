@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team Time Tracker</title>
+<script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+<style>
+  :root { --ink:#1f2328; --muted:#5b6470; --line:#e3e6ea; --accent:#0f6cbd; --bg:#ffffff; --soft:#f5f7f9; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:14px; font:13px/1.45 "Segoe UI", system-ui, sans-serif; color:var(--ink); background:var(--bg); }
+  h2 { font-size:16px; margin:0 0 8px; }
+  h3 { font-size:14px; margin:12px 0 6px; }
+  h4 { font-size:12px; margin:14px 0 4px; color:var(--muted); text-transform:uppercase; letter-spacing:.03em; }
+  p { margin:6px 0; }
+  .muted { color:var(--muted); font-size:12px; }
+  input, select { width:100%; padding:7px 8px; border:1px solid var(--line); border-radius:6px; font:inherit; }
+  button { padding:7px 12px; border:1px solid var(--accent); background:var(--accent); color:#fff; border-radius:6px; font:inherit; cursor:pointer; }
+  button.ghost { background:#fff; color:var(--accent); }
+  .row { display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; }
+  .card { background:var(--soft); border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin:10px 0; }
+  .big { font-size:18px; font-weight:600; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:#aab2bb; margin-right:6px; }
+  .dot.on { background:#2e9d4b; }
+  .tabs { display:flex; gap:4px; border-bottom:1px solid var(--line); margin:8px 0 6px; }
+  .tab { background:none; border:none; color:var(--muted); padding:6px 10px; border-bottom:2px solid transparent; border-radius:0; }
+  .tab.sel { color:var(--accent); border-bottom-color:var(--accent); }
+  table { width:100%; border-collapse:collapse; font-size:12px; }
+  th, td { text-align:left; padding:4px 6px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:600; }
+  .err { color:#b42318; font-size:12px; }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+
+<div id="setup" hidden>
+  <h2>Team Time Tracker</h2>
+  <p>Enter your name once. It's saved on this computer.</p>
+  <input id="nameIn" placeholder="Your name, e.g. Zarin K">
+  <div class="row"><button id="startBtn">Start tracking</button></div>
+  <div class="card muted">
+    <b>What is recorded:</b> your name, the time, the sheet, the File ID (column A) of the row you're on,
+    and which group of columns you're working in.<br>
+    <b>Never recorded:</b> names, personal details or any other cell contents.
+  </div>
+</div>
+
+<div id="main" hidden>
+  <div class="tabs">
+    <button class="tab sel" id="tabTrack">Tracking</button>
+    <button class="tab" id="tabReport">Report</button>
+  </div>
+
+  <div id="viewTrack">
+    <div class="card">
+      <div class="muted"><span id="dot" class="dot"></span>Working on</div>
+      <div class="big" id="now">–</div>
+      <div class="muted" id="nowSub"></div>
+    </div>
+    <div class="card">
+      <div class="muted">Your tracked time today</div>
+      <div class="big" id="today">0m</div>
+    </div>
+    <p class="muted">Tracking as <b id="who"></b> · <a href="#" id="changeName">change</a></p>
+    <p class="muted">Last saved: <span id="saved">not yet</span> · waiting to save: <span id="pending">0</span></p>
+    <div class="row"><button class="ghost" id="saveBtn">Save now</button></div>
+    <p class="muted">Leave this panel open. It pauses on its own when you stop working or switch tabs.</p>
+    <p class="err" id="err"></p>
+  </div>
+
+  <div id="viewReport" hidden>
+    <select id="period">
+      <option value="today">Today</option>
+      <option value="week" selected>This week</option>
+      <option value="lastweek">Last week</option>
+      <option value="month">This month</option>
+      <option value="lastmonth">Last month</option>
+      <option value="all">All time</option>
+    </select>
+    <div class="row">
+      <button id="repBtn">Show summary</button>
+      <button class="ghost" id="sheetBtn">Full report to a sheet</button>
+    </div>
+    <div id="repOut"></div>
+  </div>
+</div>
+
+<script src="config.js"></script>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

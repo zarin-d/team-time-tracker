@@ -1,0 +1,209 @@
+// Team Time Tracker - core logic (no Excel calls here, so it can be tested on its own)
+(function (root) {
+  "use strict";
+
+  // ---------- column helpers ----------
+  function colToNum(s) {
+    let n = 0;
+    for (const ch of String(s).toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64);
+    return n;
+  }
+  function parseSpec(spec) {
+    return String(spec).split(",").map(p => p.trim()).filter(Boolean).map(p => {
+      const [a, b] = p.split(":");
+      return [colToNum(a), colToNum(b || a)];
+    });
+  }
+  function buildLookup(list) {
+    const parsed = (list || []).map(x => ({ name: x.name, ranges: parseSpec(x.columns) }));
+    return col => {
+      for (const p of parsed) for (const [a, b] of p.ranges) if (col >= a && col <= b) return p.name;
+      return null;
+    };
+  }
+  // "Sheet1!$B$12:D14" -> {col: 2, row: 12, single: false}
+  function parseAddress(addr) {
+    let a = String(addr || "");
+    const bang = a.lastIndexOf("!");
+    if (bang >= 0) a = a.slice(bang + 1);
+    const first = a.split(",")[0];
+    const single = first.indexOf(":") < 0 && a.indexOf(",") < 0;
+    const cell = first.split(":")[0].replace(/\$/g, "");
+    const m = /^([A-Za-z]+)?(\d+)?$/.exec(cell);
+    if (!m) return { col: 0, row: 0, single: false };
+    return { col: m[1] ? colToNum(m[1]) : 0, row: m[2] ? parseInt(m[2], 10) : 0, single };
+  }
+  function isBlank(v) { return v === null || v === undefined || String(v).trim() === ""; }
+
+  // ---------- dates as Excel serial numbers (local time) ----------
+  function toSerial(ms) {
+    const offset = new Date(ms).getTimezoneOffset() * 60000;
+    return (ms - offset) / 86400000 + 25569;
+  }
+  function serialToLabel(serial) {
+    const d = new Date(Math.round((serial - 25569) * 86400000));
+    return d.toISOString().slice(0, 10);
+  }
+
+  // ---------- the tracker ----------
+  // io = { sheetName(id) -> Promise<string>, readKey(id,row) -> Promise<string> }
+  class Tracker {
+    constructor(cfg, io, user) {
+      this.cfg = cfg;
+      this.io = io;
+      this.user = user;
+      this.activityOf = buildLookup(cfg.activities);
+      this.itemOf = buildLookup(cfg.items);
+      this.idleMs = cfg.idleMinutes * 60000;
+      this.seg = null;
+      this.lastEventAt = 0;
+      this.out = { log: [], items: [] };
+    }
+
+    ignored(sheet) {
+      return (this.cfg.ignoreSheetPrefixes || []).some(p => String(sheet).startsWith(p));
+    }
+
+    async context(worksheetId, sheet, row) {
+      if (this.ignored(sheet)) return { key: "other|" + sheet, sheet, fileId: "", row: 0 };
+      if (row < this.cfg.dataStartRow) return { key: sheet + "|nav", sheet, fileId: "", row: 0 };
+      const fileId = row ? String(await this.io.readKey(worksheetId, row) || "").trim() : "";
+      return { key: sheet + "|" + (fileId || "row" + row), sheet, fileId, row };
+    }
+
+    groupFor(sheet, col, row) {
+      if (this.ignored(sheet)) return "Other";
+      if (row < this.cfg.dataStartRow) return "Navigating / headings";
+      return this.activityOf(col) || "Other tracker work";
+    }
+
+    checkIdle(now) {
+      if (this.seg && now - this.lastEventAt > this.idleMs) {
+        this.close(this.lastEventAt + this.cfg.idleCreditSeconds * 1000);
+      }
+    }
+
+    open(ctx, now) {
+      this.seg = { key: ctx.key, sheet: ctx.sheet, fileId: ctx.fileId, row: ctx.row,
+                   start: now, lastAt: now, curGroup: null, secs: {}, edits: {} };
+    }
+
+    credit(now) {
+      const s = this.seg;
+      if (!s) return;
+      if (s.curGroup && now > s.lastAt) s.secs[s.curGroup] = (s.secs[s.curGroup] || 0) + (now - s.lastAt);
+      s.lastAt = Math.max(s.lastAt, now);
+    }
+
+    close(end) {
+      const s = this.seg;
+      if (!s) return;
+      this.credit(end);
+      const dur = Math.max(0, s.lastAt - s.start);
+      this.seg = null;
+      if (dur < this.cfg.minSegmentSeconds * 1000) return;
+      const pick = obj => Object.keys(obj).sort((a, b) => obj[b] - obj[a])[0];
+      const editCount = Object.values(s.edits).reduce((a, b) => a + b, 0);
+      const activity = (editCount ? pick(s.edits) : pick(s.secs)) || "Other tracker work";
+      this.out.log.push([
+        Math.floor(toSerial(s.start)), this.user, toSerial(s.start), toSerial(s.lastAt),
+        Math.round(dur / 600) / 100, s.sheet, s.fileId, s.row || "",
+        activity, editCount ? "Editing" : "Viewing", editCount
+      ]);
+    }
+
+    async moveTo(worksheetId, address, now) {
+      const { col, row, single } = parseAddress(address);
+      const sheet = await this.io.sheetName(worksheetId);
+      const ctx = await this.context(worksheetId, sheet, row);
+      if (!this.seg || this.seg.key !== ctx.key) {
+        if (this.seg) this.close(now);
+        this.open(ctx, now);
+      } else {
+        this.credit(now);
+      }
+      this.seg.curGroup = this.groupFor(sheet, col, row);
+      this.lastEventAt = now;
+      return { col, row, single, sheet, ctx };
+    }
+
+    async selection(ev, now) {
+      this.checkIdle(now);
+      await this.moveTo(ev.worksheetId, ev.address, now);
+    }
+
+    async change(ev, now) {
+      if (ev.source && ev.source !== "Local") return;   // a co-author's edit, not ours
+      this.checkIdle(now);
+      const r = await this.moveTo(ev.worksheetId, ev.address, now);
+      if (this.ignored(r.sheet) || r.row < this.cfg.dataStartRow) return;
+      const g = this.seg.curGroup;
+      this.seg.edits[g] = (this.seg.edits[g] || 0) + 1;
+      const item = this.itemOf(r.col);
+      const d = ev.details;
+      if (item && r.single && d && isBlank(d.valueBefore) && !isBlank(d.valueAfter)) {
+        this.out.items.push([Math.floor(toSerial(now)), toSerial(now), this.user, r.sheet, r.ctx.fileId, item]);
+      }
+    }
+
+    hidden(now) {
+      this.checkIdle(now);
+      if (this.seg) this.close(now);
+    }
+
+    take() {
+      const o = this.out;
+      this.out = { log: [], items: [] };
+      return o;
+    }
+  }
+
+  // ---------- report ----------
+  // logRows: [Date, Employee, Start, End, Minutes, Sheet, FileID, Row, Activity, Mode, Edits]
+  // itemRows: [Date, Time, Employee, Sheet, FileID, Item]
+  function buildReport(logRows, itemRows, fromSerial, toSerial_, cfg) {
+    const inRange = d => d >= fromSerial && d <= toSerial_;
+    const add = (o, k, v) => { o[k] = (o[k] || 0) + v; };
+    const R = { totalMins: 0, byEmployee: {}, byActivity: {}, byEmpAct: {}, byFile: {},
+                filesPerAct: {}, items: {}, itemsByEmp: {}, daily: {}, averages: [] };
+    for (const r of logRows) {
+      const d = Math.floor(Number(r[0]));
+      if (!isFinite(d) || !inRange(d)) continue;
+      const emp = String(r[1]), mins = Number(r[4]) || 0, file = String(r[6] || ""), act = String(r[8]);
+      R.totalMins += mins;
+      add(R.byEmployee, emp, mins);
+      add(R.byActivity, act, mins);
+      R.byEmpAct[emp] = R.byEmpAct[emp] || {};
+      add(R.byEmpAct[emp], act, mins);
+      if (file) {
+        R.byFile[file] = R.byFile[file] || { mins: 0, acts: {} };
+        R.byFile[file].mins += mins;
+        add(R.byFile[file].acts, act, mins);
+        (R.filesPerAct[act] = R.filesPerAct[act] || new Set()).add(file);
+      }
+      const dk = d + "|" + emp + "|" + act;
+      add(R.daily, dk, mins);
+    }
+    for (const r of itemRows) {
+      const d = Math.floor(Number(r[0]));
+      if (!isFinite(d) || !inRange(d)) continue;
+      const emp = String(r[2]), item = String(r[5]);
+      add(R.items, item, 1);
+      R.itemsByEmp[emp] = R.itemsByEmp[emp] || {};
+      add(R.itemsByEmp[emp], item, 1);
+    }
+    for (const a of (cfg.averages || [])) {
+      const mins = a.activities.reduce((s, x) => s + (R.byActivity[x] || 0), 0);
+      const count = R.items[a.item] || 0;
+      const files = new Set();
+      a.activities.forEach(x => (R.filesPerAct[x] || new Set()).forEach(f => files.add(f)));
+      R.averages.push({ label: a.label, mins, count, avg: count ? mins / count : null,
+                        files: files.size, perFile: files.size ? mins / files.size : null });
+    }
+    return R;
+  }
+
+  const api = { colToNum, parseSpec, buildLookup, parseAddress, isBlank, toSerial, serialToLabel, Tracker, buildReport };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.PTT = api;
+})(typeof window !== "undefined" ? window : this);
