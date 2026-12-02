@@ -244,6 +244,7 @@
     let h = "<h3>Total: " + mn(R.totalMins) + " minutes</h3>";
     h += "<h4>By person (minutes)</h4>" + table(["Person", "Minutes"], sortDesc(R.byEmployee).map(([k, v]) => [k, mn(v)]));
     h += "<h4>By activity (minutes)</h4>" + table(["Activity", "Minutes"], sortDesc(R.byActivity).map(([k, v]) => [k, mn(v)]));
+    h += "<h4>By sheet (minutes)</h4>" + table(["Sheet", "Minutes"], sortDesc(R.bySheet).map(([k, v]) => [k, mn(v)]));
     h += "<h4>Items done</h4>" + table(["Item", "Count"], sortDesc(R.items));
     h += "<h4>Average time</h4>" + table(["", "Per item", "Per file worked"],
       R.averages.map(a => [a.label, a.avg === null ? "–" : a.avg.toFixed(1) + " min", a.perFile === null ? "–" : a.perFile.toFixed(1) + " min"]));
@@ -264,6 +265,7 @@
     const acts = Object.keys(R.byActivity).sort();
     block("Minutes by person and activity", ["Person", ...acts, "Total"],
       Object.keys(R.byEmpAct).sort().map(e => [e, ...acts.map(a => mn(R.byEmpAct[e][a])), mn(R.byEmployee[e])]));
+    block("Minutes by sheet", ["Sheet", "Minutes"], sortDesc(R.bySheet).map(([k, v]) => [k, mn(v)]));
     block("Items done", ["Item", "Count"], sortDesc(R.items));
     block("Average minutes", ["Measure", "Minutes", "Items", "Avg per item", "Files worked", "Avg per file"],
       R.averages.map(a => [a.label, mn(a.mins), a.count, a.avg === null ? "" : +a.avg.toFixed(1), a.files, a.perFile === null ? "" : +a.perFile.toFixed(1)]));

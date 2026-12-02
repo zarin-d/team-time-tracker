@@ -173,7 +173,7 @@
   function buildReport(logRows, itemRows, fromSerial, toSerial_, cfg) {
     const inRange = d => d >= fromSerial && d <= toSerial_;
     const add = (o, k, v) => { o[k] = (o[k] || 0) + v; };
-    const R = { totalMins: 0, byEmployee: {}, byActivity: {}, byEmpAct: {}, byFile: {},
+    const R = { totalMins: 0, byEmployee: {}, byActivity: {}, bySheet: {}, byEmpAct: {}, byFile: {},
                 filesPerAct: {}, items: {}, itemsByEmp: {}, daily: {}, averages: [] };
     for (const r of logRows) {
       const d = Math.floor(Number(r[0]));
@@ -182,6 +182,7 @@
       R.totalMins += mins;
       add(R.byEmployee, emp, mins);
       add(R.byActivity, act, mins);
+      add(R.bySheet, String(r[5]), mins);
       R.byEmpAct[emp] = R.byEmpAct[emp] || {};
       add(R.byEmpAct[emp], act, mins);
       if (file) {
