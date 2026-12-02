@@ -88,9 +88,11 @@
     used.load("rowCount,rowIndex");
     await ctx.sync();
     const start = used.isNullObject ? 1 : used.rowIndex + used.rowCount;
-    const rng = ws.getRangeByIndexes(start, 0, rows.length, hdr.length);
-    rng.numberFormat = rows.map(() => fmt);
-    rng.values = rows;
+    // make every row exactly as wide as the header (older versions saved fewer columns)
+    const fixed = rows.map(r => { const x = Array.isArray(r) ? r.slice(0, hdr.length) : []; while (x.length < hdr.length) x.push(""); return x.map(v => v === null || v === undefined ? "" : v); });
+    const rng = ws.getRangeByIndexes(start, 0, fixed.length, hdr.length);
+    rng.numberFormat = fixed.map(() => fmt);
+    rng.values = fixed;
     await ctx.sync();
   }
 
@@ -101,12 +103,15 @@
     const overdue = Date.now() - (buffer.since || 0) > cfg.saveEveryMinutes * 60000;
     if (!force && busy && !overdue) return;     // don't write while someone is mid-task
     const log = buffer.log.slice(), items = buffer.items.slice();
-    await Excel.run(async ctx => {
-      await appendRows(ctx, "TT_Log_" + userKey(), LOG_HDR, LOG_FMT, log);
-      await appendRows(ctx, "TT_Items_" + userKey(), ITEM_HDR, ITEM_FMT, items);
-    });
-    buffer.log.splice(0, log.length);
-    buffer.items.splice(0, items.length);
+    if (log.length) {
+      await Excel.run(ctx => appendRows(ctx, "TT_Log_" + userKey(), LOG_HDR, LOG_FMT, log));
+      buffer.log.splice(0, log.length);
+      store.set("ptt_buffer", buffer);
+    }
+    if (items.length) {
+      await Excel.run(ctx => appendRows(ctx, "TT_Items_" + userKey(), ITEM_HDR, ITEM_FMT, items));
+      buffer.items.splice(0, items.length);
+    }
     buffer.since = buffer.log.length || buffer.items.length ? Date.now() : 0;
     store.set("ptt_buffer", buffer);
     store.set("ptt_lastSave", Date.now());
