@@ -235,6 +235,7 @@
 
   async function showReport() {
     $("repOut").innerHTML = "Working…";
+    if (tracker) tracker.hidden(Date.now());   // include the task you are on right now
     await save(true);
     const { logs, items } = await readAll();
     const [from, to] = periodRange($("period").value);
@@ -251,6 +252,7 @@
 
   async function writeReportSheet() {
     $("repOut").innerHTML = "Writing report sheet…";
+    if (tracker) tracker.hidden(Date.now());   // include the task you are on right now
     await save(true);
     const { logs, items } = await readAll();
     const [from, to] = periodRange($("period").value);
@@ -303,6 +305,36 @@
     $("repOut").innerHTML = "<p>Done — see the <b>TT_Report</b> sheet. You can delete it any time; it's rebuilt each time.</p>";
   }
 
+  // ---------- clear all tracked data (for testing) ----------
+  let clearArmed = 0;
+  async function clearData() {
+    if (Date.now() - clearArmed > 5000) {
+      clearArmed = Date.now();
+      $("clearBtn").textContent = "Click again to confirm";
+      setTimeout(() => { $("clearBtn").textContent = "Delete all tracked data"; }, 5000);
+      return;
+    }
+    clearArmed = 0;
+    $("clearBtn").textContent = "Delete all tracked data";
+    if (tracker) { tracker.seg = null; tracker.take(); }
+    buffer = { log: [], items: [], since: 0 };
+    store.set("ptt_buffer", buffer);
+    store.set("ptt_today", { d: 0, m: 0 });
+    await Excel.run(async ctx => {
+      const wss = ctx.workbook.worksheets;
+      wss.load("items/name");
+      await ctx.sync();
+      const doomed = wss.items.filter(w => /^TT_(Log_|Items_|Report$)/.test(w.name));
+      if (doomed.length && doomed.length === wss.items.length) return;
+      doomed.forEach(w => { w.visibility = Excel.SheetVisibility.hidden; });
+      await ctx.sync();
+      doomed.forEach(w => w.delete());
+      await ctx.sync();
+    });
+    $("repOut").innerHTML = "<p>All tracked data deleted. Tracking starts fresh from now.</p>";
+    render();
+  }
+
   // ---------- page wiring ----------
   Office.onReady(info => {
     if (info.host !== Office.HostType.Excel) { document.body.textContent = "This add-in only works in Excel."; return; }
@@ -328,6 +360,7 @@
     $("saveBtn").onclick = () => enqueue(async () => { await save(true); render(); });
     $("repBtn").onclick = () => enqueue(showReport);
     $("sheetBtn").onclick = () => enqueue(writeReportSheet);
+    $("clearBtn").onclick = () => enqueue(clearData);
     $("tabTrack").onclick = () => { $("viewTrack").hidden = false; $("viewReport").hidden = true; $("tabTrack").className = "tab sel"; $("tabReport").className = "tab"; };
     $("tabReport").onclick = () => { $("viewTrack").hidden = true; $("viewReport").hidden = false; $("tabTrack").className = "tab"; $("tabReport").className = "tab sel"; };
     $("changeName").onclick = () => { $("main").hidden = true; $("setup").hidden = false; $("nameIn").value = user || ""; };

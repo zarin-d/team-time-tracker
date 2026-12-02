@@ -102,14 +102,18 @@
       const dur = Math.max(0, s.lastAt - s.start);
       this.seg = null;
       if (dur < this.cfg.minSegmentSeconds * 1000) return;
-      const pick = obj => Object.keys(obj).sort((a, b) => obj[b] - obj[a])[0];
-      const editCount = Object.values(s.edits).reduce((a, b) => a + b, 0);
-      const activity = (editCount ? pick(s.edits) : pick(s.secs)) || "Other tracker work";
-      this.out.log.push([
-        Math.floor(toSerial(s.start)), this.user, toSerial(s.start), toSerial(s.lastAt),
-        Math.round(dur / 600) / 100, s.sheet, s.fileId, s.row || "",
-        activity, editCount ? "Editing" : "Viewing", editCount
-      ]);
+      // One row per activity worked on during this visit to the file,
+      // with the time actually spent in that activity's columns.
+      const groups = new Set([...Object.keys(s.secs), ...Object.keys(s.edits)]);
+      for (const g of groups) {
+        const ms = s.secs[g] || 0, ed = s.edits[g] || 0;
+        if (ms < 1000 && !ed) continue;
+        this.out.log.push([
+          Math.floor(toSerial(s.start)), this.user, toSerial(s.start), toSerial(s.lastAt),
+          Math.round(ms / 600) / 100, s.sheet, s.fileId, s.row || "",
+          g, ed ? "Editing" : "Viewing", ed
+        ]);
+      }
     }
 
     async moveTo(worksheetId, address, now) {
