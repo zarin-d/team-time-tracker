@@ -25,22 +25,19 @@ window.PTT_CONFIG = {
   // ---- Which columns mean which activity (first match wins) ----
   activities: [
     { name: "Tracker updates & comments",   columns: "E:F" },
-    { name: "New request entry & intake",   columns: "A:D,G:AC" },
-    { name: "Quote preparation",            columns: "AD:AI" },
-    { name: "Approval - initial",           columns: "AJ:AL" },
-    { name: "Approval - revisions",         columns: "BE:BM" },
+    { name: "New request, intake & quote",  columns: "A:D,G:AI" },
+    { name: "Task & quote approval",        columns: "AJ:AL" },
+    { name: "Task approval revisions",      columns: "BE:BM" },
     { name: "Case assignment & scheduling", columns: "AM:AT" },
     { name: "Report review & QA",           columns: "AU:BD" },
     { name: "File close",                   columns: "BN" },
-    { name: "Invoice submission",           columns: "CC,CM,CW,DG,DQ,EA,EK,EU,FE,FO" },
-    { name: "Invoice review & prep",        columns: "BO:FP" }
+    { name: "Invoicing",                    columns: "BO:FP" }
   ],
 
   // ---- What counts as "1 item done": a cell in these columns goes from empty to filled ----
   // oncePerBlock: count only once per block of columns on a row (each invoice # is a block of 10 columns)
   items: [
     { name: "New request",          columns: "A" },
-    { name: "Quote sent",           columns: "AH" },
     { name: "Approval received",    columns: "AK" },
     { name: "Approval revision",    columns: "BE,BG,BI,BK" },
     { name: "Case assigned",        columns: "AM" },
@@ -54,14 +51,13 @@ window.PTT_CONFIG = {
 
   // ---- "Work done" table in the report: items done, minutes spent, average minutes each ----
   summary: [
-    { label: "New requests",       activities: ["New request entry & intake"], items: ["New request"] },
-    { label: "Quotes",             activities: ["Quote preparation"], items: ["Quote sent"] },
-    { label: "Approvals",          activities: ["Approval - initial"], items: ["Approval received"] },
-    { label: "Approval revisions", activities: ["Approval - revisions"], items: ["Approval revision"] },
-    { label: "Case assignments",   activities: ["Case assignment & scheduling"], items: ["Case assigned"] },
+    { label: "New requests (incl. quotes)", activities: ["New request, intake & quote"], items: ["New request"] },
+    { label: "Task & quote approvals",      activities: ["Task & quote approval"], items: ["Approval received"] },
+    { label: "Task approval revisions",     activities: ["Task approval revisions"], items: ["Approval revision"] },
+    { label: "Case assignments",            activities: ["Case assignment & scheduling"], items: ["Case assigned"] },
     { label: "Reports (preliminary, follow-up and final)", activities: ["Report review & QA"],
       items: ["Report - preliminary", "Report - follow-up", "Report - final"] },
-    { label: "Invoices",           activities: ["Invoice review & prep", "Invoice submission"], items: ["Invoice"] },
-    { label: "Files closed",       activities: ["File close"], items: ["File closed"] }
+    { label: "Invoices",                    activities: ["Invoicing"], items: ["Invoice"] },
+    { label: "Files closed",                activities: ["File close"], items: ["File closed"] }
   ]
 };

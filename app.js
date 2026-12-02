@@ -136,14 +136,21 @@
       enqueue(() => tracker.selection({ address: cell.address, worksheetId: sh.id }, t));
     });
 
-    // open this pane automatically next time the workbook is opened
+    // Keep running in the background every time this workbook is opened, even with the panel closed
+    try { Office.addin.setStartupBehavior(Office.StartupBehavior.load); } catch (e) { /* older Excel */ }
     try {
-      Office.context.document.settings.set("Office.AutoShowTaskpaneWithDocument", true);
-      Office.context.document.settings.saveAsync(() => {});
+      if (Office.context.document.settings.get("Office.AutoShowTaskpaneWithDocument") !== null) {
+        Office.context.document.settings.remove("Office.AutoShowTaskpaneWithDocument");
+        Office.context.document.settings.saveAsync(() => {});
+      }
     } catch (e) { /* not critical */ }
 
+    let panelOpen = true;
+    try {
+      Office.addin.onVisibilityModeChanged(a => { panelOpen = a.visibilityMode === "Taskpane"; });
+    } catch (e) { /* not available */ }
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden") {
+      if (document.visibilityState === "hidden" && panelOpen) {
         const t = Date.now();
         enqueue(async () => { tracker.hidden(t); await save(true); render(); });
       }
