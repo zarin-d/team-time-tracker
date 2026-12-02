@@ -230,7 +230,7 @@
     return "<table><tr>" + head.map(h => "<th>" + esc(h) + "</th>").join("") + "</tr>" +
       rows.map(r => "<tr>" + r.map(c => "<td>" + esc(c) + "</td>").join("") + "</tr>").join("") + "</table>";
   }
-  const hrs = m => (m / 60).toFixed(1);
+  const mn = m => Math.round((m || 0) * 10) / 10;   // minutes, 1 decimal
   const sortDesc = o => Object.entries(o).sort((a, b) => b[1] - a[1]);
 
   async function showReport() {
@@ -240,9 +240,9 @@
     const [from, to] = periodRange($("period").value);
     const R = PTT.buildReport(logs, items, from, to, cfg);
     if (!R.totalMins && !Object.keys(R.items).length) { $("repOut").innerHTML = "<p>No time recorded for this period yet.</p>"; return; }
-    let h = "<h3>Total: " + hrs(R.totalMins) + " hours</h3>";
-    h += "<h4>By person (hours)</h4>" + table(["Person", "Hours"], sortDesc(R.byEmployee).map(([k, v]) => [k, hrs(v)]));
-    h += "<h4>By activity (hours)</h4>" + table(["Activity", "Hours"], sortDesc(R.byActivity).map(([k, v]) => [k, hrs(v)]));
+    let h = "<h3>Total: " + mn(R.totalMins) + " minutes</h3>";
+    h += "<h4>By person (minutes)</h4>" + table(["Person", "Minutes"], sortDesc(R.byEmployee).map(([k, v]) => [k, mn(v)]));
+    h += "<h4>By activity (minutes)</h4>" + table(["Activity", "Minutes"], sortDesc(R.byActivity).map(([k, v]) => [k, mn(v)]));
     h += "<h4>Items done</h4>" + table(["Item", "Count"], sortDesc(R.items));
     h += "<h4>Average time</h4>" + table(["", "Per item", "Per file worked"],
       R.averages.map(a => [a.label, a.avg === null ? "–" : a.avg.toFixed(1) + " min", a.perFile === null ? "–" : a.perFile.toFixed(1) + " min"]));
@@ -260,15 +260,15 @@
     const block = (title, head, rows) => blocks.push({ title, head, rows });
 
     const acts = Object.keys(R.byActivity).sort();
-    block("Hours by person and activity", ["Person", ...acts, "Total"],
-      Object.keys(R.byEmpAct).sort().map(e => [e, ...acts.map(a => +hrs(R.byEmpAct[e][a] || 0)), +hrs(R.byEmployee[e])]));
+    block("Minutes by person and activity", ["Person", ...acts, "Total"],
+      Object.keys(R.byEmpAct).sort().map(e => [e, ...acts.map(a => mn(R.byEmpAct[e][a])), mn(R.byEmployee[e])]));
     block("Items done", ["Item", "Count"], sortDesc(R.items));
     block("Average minutes", ["Measure", "Minutes", "Items", "Avg per item", "Files worked", "Avg per file"],
-      R.averages.map(a => [a.label, Math.round(a.mins), a.count, a.avg === null ? "" : +a.avg.toFixed(1), a.files, a.perFile === null ? "" : +a.perFile.toFixed(1)]));
-    block("Daily timesheet (hours)", ["Date", "Person", "Activity", "Hours"],
-      Object.entries(R.daily).sort().map(([k, m]) => { const [d, e, a] = k.split("|"); return [PTT.serialToLabel(+d), e, a, +hrs(m)]; }));
+      R.averages.map(a => [a.label, mn(a.mins), a.count, a.avg === null ? "" : +a.avg.toFixed(1), a.files, a.perFile === null ? "" : +a.perFile.toFixed(1)]));
+    block("Daily timesheet (minutes)", ["Date", "Person", "Activity", "Minutes"],
+      Object.entries(R.daily).sort().map(([k, m]) => { const [d, e, a] = k.split("|"); return [PTT.serialToLabel(+d), e, a, mn(m)]; }));
     block("Time by File ID (minutes)", ["File ID", "Total minutes", "Main activity"],
-      Object.entries(R.byFile).sort((a, b) => b[1].mins - a[1].mins).map(([f, v]) => [f, Math.round(v.mins), sortDesc(v.acts)[0][0]]));
+      Object.entries(R.byFile).sort((a, b) => b[1].mins - a[1].mins).map(([f, v]) => [f, mn(v.mins), sortDesc(v.acts)[0][0]]));
 
     await Excel.run(async ctx => {
       const old = ctx.workbook.worksheets.getItemOrNullObject("TT_Report");

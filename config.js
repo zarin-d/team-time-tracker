@@ -52,7 +52,7 @@ window.PTT_CONFIG = {
     { label: "Minutes per new request",  activities: ["New request entry & intake"], item: "New request" },
     { label: "Minutes per quote",    activities: ["Quote preparation"], item: "Quote sent" },
     { label: "Minutes per approval",       activities: ["Approval processing"], item: "Approval received" },
-    { label: "Minutes per assignment", activities: ["Case assignment & scheduling"], item: "Case assigned" },
+    { label: "Minutes per case assigned", activities: ["Case assignment & scheduling"], item: "Case assigned" },
     { label: "Minutes per report",      activities: ["Report review & QA"], item: "Report final" },
     { label: "Minutes per invoice",  activities: ["Invoice review & prep", "Invoice submission"], item: "Invoice sent to client" }
   ]

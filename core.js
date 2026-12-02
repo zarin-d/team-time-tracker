@@ -115,6 +115,11 @@
     async moveTo(worksheetId, address, now) {
       const { col, row, single } = parseAddress(address);
       const sheet = await this.io.sheetName(worksheetId);
+      if (this.ignored(sheet)) {          // the tool's own sheets (e.g. TT_Report) are not work time
+        if (this.seg) this.close(now);
+        this.lastEventAt = now;
+        return null;
+      }
       const ctx = await this.context(worksheetId, sheet, row);
       if (!this.seg || this.seg.key !== ctx.key) {
         if (this.seg) this.close(now);
@@ -136,7 +141,7 @@
       if (ev.source && ev.source !== "Local") return;   // a co-author's edit, not ours
       this.checkIdle(now);
       const r = await this.moveTo(ev.worksheetId, ev.address, now);
-      if (this.ignored(r.sheet) || r.row < this.cfg.dataStartRow) return;
+      if (!r || r.row < this.cfg.dataStartRow) return;
       const g = this.seg.curGroup;
       this.seg.edits[g] = (this.seg.edits[g] || 0) + 1;
       const item = this.itemOf(r.col);
