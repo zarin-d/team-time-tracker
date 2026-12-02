@@ -30,9 +30,7 @@ window.PTT_CONFIG = {
     { name: "Approval - initial",           columns: "AJ:AL" },
     { name: "Approval - revisions",         columns: "BE:BM" },
     { name: "Case assignment & scheduling", columns: "AM:AT" },
-    { name: "Report - preliminary",         columns: "AU" },
-    { name: "Report - follow-up",           columns: "AV" },
-    { name: "Report - final & QA",          columns: "AW:BD" },
+    { name: "Report review & QA",           columns: "AU:BD" },
     { name: "File close",                   columns: "BN" },
     { name: "Invoice submission",           columns: "CC,CM,CW,DG,DQ,EA,EK,EU,FE,FO" },
     { name: "Invoice review & prep",        columns: "BO:FP" }
@@ -60,9 +58,8 @@ window.PTT_CONFIG = {
     { label: "Minutes per approval",           activities: ["Approval - initial"], item: "Approval received" },
     { label: "Minutes per approval revision",  activities: ["Approval - revisions"], item: "Approval revision" },
     { label: "Minutes per case assigned",      activities: ["Case assignment & scheduling"], item: "Case assigned" },
-    { label: "Minutes per preliminary report", activities: ["Report - preliminary"], item: "Report - preliminary" },
-    { label: "Minutes per follow-up report",   activities: ["Report - follow-up"], item: "Report - follow-up" },
-    { label: "Minutes per final report",       activities: ["Report - final & QA"], item: "Report - final" },
+    { label: "Minutes per report (prelim, follow-up or final)", activities: ["Report review & QA"],
+      items: ["Report - preliminary", "Report - follow-up", "Report - final"] },
     { label: "Minutes per invoice",            activities: ["Invoice review & prep", "Invoice submission"], item: "Invoice sent to client" }
   ]
 };

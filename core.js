@@ -34,6 +34,13 @@
     return { col: m[1] ? colToNum(m[1]) : 0, row: m[2] ? parseInt(m[2], 10) : 0, single };
   }
   function isBlank(v) { return v === null || v === undefined || String(v).trim() === ""; }
+  // How many entries a cell holds: a number or single value = 1; text with several dates = number of dates
+  function entryCount(v) {
+    if (isBlank(v)) return 0;
+    if (typeof v === "number") return 1;
+    const dates = String(v).match(/\d{4}[-\/.]\d{1,2}[-\/.]\d{1,2}|\d{1,2}[-\/.]\d{1,2}[-\/.]\d{2,4}/g);
+    return dates ? dates.length : 1;
+  }
 
   // ---------- dates as Excel serial numbers (local time) ----------
   function toSerial(ms) {
@@ -150,8 +157,12 @@
       this.seg.edits[g] = (this.seg.edits[g] || 0) + 1;
       const item = this.itemOf(r.col);
       const d = ev.details;
-      if (item && r.single && d && isBlank(d.valueBefore) && !isBlank(d.valueAfter)) {
-        this.out.items.push([Math.floor(toSerial(now)), toSerial(now), this.user, r.sheet, r.ctx.fileId, item]);
+      if (item && r.single && d) {
+        // counts each new entry, e.g. a second follow-up date added to the same cell
+        const added = entryCount(d.valueAfter) - entryCount(d.valueBefore);
+        for (let k = 0; k < added; k++) {
+          this.out.items.push([Math.floor(toSerial(now)), toSerial(now), this.user, r.sheet, r.ctx.fileId, item]);
+        }
       }
     }
 
@@ -204,7 +215,7 @@
     }
     for (const a of (cfg.averages || [])) {
       const mins = a.activities.reduce((s, x) => s + (R.byActivity[x] || 0), 0);
-      const count = R.items[a.item] || 0;
+      const count = [].concat(a.items || a.item).reduce((n, x) => n + (R.items[x] || 0), 0);
       const files = new Set();
       a.activities.forEach(x => (R.filesPerAct[x] || new Set()).forEach(f => files.add(f)));
       R.averages.push({ label: a.label, mins, count, avg: count ? mins / count : null,
@@ -213,7 +224,7 @@
     return R;
   }
 
-  const api = { colToNum, parseSpec, buildLookup, parseAddress, isBlank, toSerial, serialToLabel, Tracker, buildReport };
+  const api = { colToNum, parseSpec, buildLookup, parseAddress, isBlank, entryCount, toSerial, serialToLabel, Tracker, buildReport };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.PTT = api;
 })(typeof window !== "undefined" ? window : this);
