@@ -6,8 +6,8 @@
   const $ = id => document.getElementById(id);
   const LOG_HDR = ["Date", "Employee", "Start", "End", "Minutes", "Sheet", "File ID", "Row", "Activity", "Mode", "Edits"];
   const LOG_FMT = ["yyyy-mm-dd", "@", "yyyy-mm-dd hh:mm:ss", "yyyy-mm-dd hh:mm:ss", "0.00", "@", "@", "0", "@", "@", "0"];
-  const ITEM_HDR = ["Date", "Time", "Employee", "Sheet", "File ID", "Item"];
-  const ITEM_FMT = ["yyyy-mm-dd", "yyyy-mm-dd hh:mm:ss", "@", "@", "@", "@"];
+  const ITEM_HDR = ["Date", "Time", "Employee", "Sheet", "File ID", "Item", "Detail"];
+  const ITEM_FMT = ["yyyy-mm-dd", "yyyy-mm-dd hh:mm:ss", "@", "@", "@", "@", "@"];
 
   // ---------- small storage helpers (browser storage can be blocked, so never trust it) ----------
   const store = {
@@ -231,48 +231,74 @@
       rows.map(r => "<tr>" + r.map(c => "<td>" + esc(c) + "</td>").join("") + "</tr>").join("") + "</table>";
   }
   const mn = m => Math.round((m || 0) * 10) / 10;   // minutes, 1 decimal
+  const hm = m => { m = Math.round(m || 0); return Math.floor(m / 60) + "h " + (m % 60) + "m"; };
   const sortDesc = o => Object.entries(o).sort((a, b) => b[1] - a[1]);
+  const pct = (m, t) => t ? Math.round(m / t * 100) + "%" : "";
 
-  async function showReport() {
-    $("repOut").innerHTML = "Working…";
+  // Your own names for activities, saved inside the workbook (not on GitHub)
+  function getLabels() { try { return Office.context.document.settings.get("ptt_labels") || {}; } catch (e) { return {}; } }
+  const L = name => getLabels()[name] || name;
+  function labelNames() {
+    const names = cfg.activities.map(a => a.name).concat(cfg.summary.map(x => x.label));
+    return names.filter((n, i) => names.indexOf(n) === i);
+  }
+  function showLabels() {
+    const lab = getLabels();
+    $("labelRows").innerHTML = labelNames().map((n, i) =>
+      '<label class="muted">' + n.replace(/&/g, "&amp;") + '</label><input data-name="' + n.replace(/"/g, "&quot;") +
+      '" value="' + String(lab[n] || "").replace(/"/g, "&quot;") + '" placeholder="(keep as is)">').join("");
+    $("labels").hidden = !$("labels").hidden;
+  }
+  function saveLabels() {
+    const lab = {};
+    document.querySelectorAll("#labelRows input").forEach(i => { if (i.value.trim()) lab[i.dataset.name] = i.value.trim(); });
+    Office.context.document.settings.set("ptt_labels", lab);
+    Office.context.document.settings.saveAsync(() => { $("labelMsg").textContent = "Saved."; });
+  }
+
+  async function getReport() {
     if (tracker) tracker.hidden(Date.now());   // include the task you are on right now
     await save(true);
     const { logs, items } = await readAll();
     const [from, to] = periodRange($("period").value);
-    const R = PTT.buildReport(logs, items, from, to, cfg);
+    return PTT.buildReport(logs, items, from, to, cfg);
+  }
+
+  async function showReport() {
+    $("repOut").innerHTML = "Working…";
+    const R = await getReport();
     if (!R.totalMins && !Object.keys(R.items).length) { $("repOut").innerHTML = "<p>No time recorded for this period yet.</p>"; return; }
-    let h = "<h3>Total: " + mn(R.totalMins) + " minutes</h3>";
-    h += "<h4>By person (minutes)</h4>" + table(["Person", "Minutes"], sortDesc(R.byEmployee).map(([k, v]) => [k, mn(v)]));
-    h += "<h4>By activity (minutes)</h4>" + table(["Activity", "Minutes"], sortDesc(R.byActivity).map(([k, v]) => [k, mn(v)]));
-    h += "<h4>By sheet (minutes)</h4>" + table(["Sheet", "Minutes"], sortDesc(R.bySheet).map(([k, v]) => [k, mn(v)]));
-    h += "<h4>Items done</h4>" + table(["Item", "Count"], sortDesc(R.items));
-    h += "<h4>Average time</h4>" + table(["", "Per item", "Per file worked"],
-      R.averages.map(a => [a.label, a.avg === null ? "–" : a.avg.toFixed(1) + " min", a.perFile === null ? "–" : a.perFile.toFixed(1) + " min"]));
+    let h = "<h3>Total time: " + mn(R.totalMins) + " minutes (" + hm(R.totalMins) + ")</h3>";
+    h += "<h4>Time by activity</h4>" + table(["Activity", "Minutes", "%"],
+      sortDesc(R.byActivity).map(([k, v]) => [L(k), mn(v), pct(v, R.totalMins)]));
+    h += "<h4>Work done</h4>" + table(["Work", "Done", "Minutes", "Avg each"],
+      R.summary.filter(x => x.count || x.mins).map(x => [L(x.label), x.count, mn(x.mins), x.avg === null ? "–" : mn(x.avg)]));
+    if (Object.keys(R.byEmployee).length > 1)
+      h += "<h4>Time by person</h4>" + table(["Person", "Minutes"], sortDesc(R.byEmployee).map(([k, v]) => [k, mn(v)]));
     $("repOut").innerHTML = h;
   }
 
   async function writeReportSheet() {
     $("repOut").innerHTML = "Writing report sheet…";
-    if (tracker) tracker.hidden(Date.now());   // include the task you are on right now
-    await save(true);
-    const { logs, items } = await readAll();
-    const [from, to] = periodRange($("period").value);
-    const R = PTT.buildReport(logs, items, from, to, cfg);
+    const R = await getReport();
     const periodText = $("period").options[$("period").selectedIndex].text;
+    const people = Object.keys(R.byEmployee).sort();
     const blocks = [];
-    const block = (title, head, rows) => blocks.push({ title, head, rows });
+    const block = (title, head, rows, note) => blocks.push({ title, head, rows, note });
 
-    const acts = Object.keys(R.byActivity).sort();
-    block("Minutes by person and activity", ["Person", ...acts, "Total"],
-      Object.keys(R.byEmpAct).sort().map(e => [e, ...acts.map(a => mn(R.byEmpAct[e][a])), mn(R.byEmployee[e])]));
-    block("Minutes by sheet", ["Sheet", "Minutes"], sortDesc(R.bySheet).map(([k, v]) => [k, mn(v)]));
-    block("Items done", ["Item", "Count"], sortDesc(R.items));
-    block("Average minutes", ["Measure", "Minutes", "Items", "Avg per item", "Files worked", "Avg per file"],
-      R.averages.map(a => [a.label, mn(a.mins), a.count, a.avg === null ? "" : +a.avg.toFixed(1), a.files, a.perFile === null ? "" : +a.perFile.toFixed(1)]));
+    block("Total time", ["Minutes", "Hours"], [[mn(R.totalMins), hm(R.totalMins)]]);
+    const actRows = sortDesc(R.byActivity).map(([a, v]) =>
+      [L(a), ...people.map(p => mn((R.byEmpAct[p] || {})[a])), mn(v), pct(v, R.totalMins)]);
+    actRows.push(["Total", ...people.map(p => mn(R.byEmployee[p])), mn(R.totalMins), "100%"]);
+    block("Time by activity (minutes)", ["Activity", ...people, "Total", "% of time"], actRows);
+    block("Work done", ["Work", "Number done", "Minutes spent", "Average minutes each"],
+      R.summary.map(x => [L(x.label), x.count, mn(x.mins), x.avg === null ? "" : mn(x.avg)]),
+      "Average minutes each = minutes spent ÷ number done.");
+    block("Time by sheet (minutes)", ["Sheet", "Minutes"], sortDesc(R.bySheet).map(([k, v]) => [k, mn(v)]));
     block("Daily timesheet (minutes)", ["Date", "Person", "Activity", "Minutes"],
-      Object.entries(R.daily).sort().map(([k, m]) => { const [d, e, a] = k.split("|"); return [PTT.serialToLabel(+d), e, a, mn(m)]; }));
-    block("Time by File ID (minutes)", ["File ID", "Total minutes", "Main activity"],
-      Object.entries(R.byFile).sort((a, b) => b[1].mins - a[1].mins).map(([f, v]) => [f, mn(v.mins), sortDesc(v.acts)[0][0]]));
+      Object.entries(R.daily).sort().map(([k, m]) => { const [d, e, a] = k.split("|"); return [PTT.serialToLabel(+d), e, L(a), mn(m)]; }));
+    block("Time by File ID (minutes)", ["File ID", "Minutes", "Main activity"],
+      Object.entries(R.byFile).sort((a, b) => b[1].mins - a[1].mins).map(([f, v]) => [f, mn(v.mins), L(sortDesc(v.acts)[0][0])]));
 
     await Excel.run(async ctx => {
       const old = ctx.workbook.worksheets.getItemOrNullObject("TT_Report");
@@ -298,6 +324,7 @@
           ws.getRangeByIndexes(r, 0, fixed.length, w).values = fixed;
           r += fixed.length;
         }
+        if (b.note) { ws.getRangeByIndexes(r, 0, 1, 1).values = [[b.note]]; ws.getRangeByIndexes(r, 0, 1, 1).format.font.italic = true; r++; }
         r += 2;
       }
       ws.getRange("A:Z").format.autofitColumns();
@@ -363,6 +390,8 @@
     $("repBtn").onclick = () => enqueue(showReport);
     $("sheetBtn").onclick = () => enqueue(writeReportSheet);
     $("clearBtn").onclick = () => enqueue(clearData);
+    $("labelsLink").onclick = e => { e.preventDefault(); showLabels(); };
+    $("saveLabels").onclick = saveLabels;
     $("tabTrack").onclick = () => { $("viewTrack").hidden = false; $("viewReport").hidden = true; $("tabTrack").className = "tab sel"; $("tabReport").className = "tab"; };
     $("tabReport").onclick = () => { $("viewTrack").hidden = true; $("viewReport").hidden = false; $("tabTrack").className = "tab"; $("tabReport").className = "tab sel"; };
     $("changeName").onclick = () => { $("main").hidden = true; $("setup").hidden = false; $("nameIn").value = user || ""; };

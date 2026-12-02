@@ -61,6 +61,8 @@
       this.user = user;
       this.activityOf = buildLookup(cfg.activities);
       this.itemOf = buildLookup(cfg.items);
+      this.itemCfg = {};
+      (cfg.items || []).forEach(x => { this.itemCfg[x.name] = x; });
       this.idleMs = cfg.idleMinutes * 60000;
       this.seg = null;
       this.lastEventAt = 0;
@@ -80,8 +82,8 @@
 
     groupFor(sheet, col, row) {
       if (this.ignored(sheet)) return "Other";
-      if (row < this.cfg.dataStartRow) return "Navigating / headings";
-      return this.activityOf(col) || "Other tracker work";
+      if (row < this.cfg.dataStartRow) return "Other";
+      return this.activityOf(col) || "Other";
     }
 
     checkIdle(now) {
@@ -160,8 +162,11 @@
       if (item && r.single && d) {
         // counts each new entry, e.g. a second follow-up date added to the same cell
         const added = entryCount(d.valueAfter) - entryCount(d.valueBefore);
+        // items counted once per block (e.g. invoice #1, #2 ...) remember which block they belong to
+        const blk = this.itemCfg[item].oncePerBlock;
+        const detail = blk ? r.sheet + "!" + r.row + "#" + Math.floor((r.col - colToNum(blk.start)) / blk.width) : "";
         for (let k = 0; k < added; k++) {
-          this.out.items.push([Math.floor(toSerial(now)), toSerial(now), this.user, r.sheet, r.ctx.fileId, item]);
+          this.out.items.push([Math.floor(toSerial(now)), toSerial(now), this.user, r.sheet, r.ctx.fileId, item, detail]);
         }
       }
     }
@@ -180,16 +185,18 @@
 
   // ---------- report ----------
   // logRows: [Date, Employee, Start, End, Minutes, Sheet, FileID, Row, Activity, Mode, Edits]
-  // itemRows: [Date, Time, Employee, Sheet, FileID, Item]
+  // itemRows: [Date, Time, Employee, Sheet, FileID, Item, Detail]
   function buildReport(logRows, itemRows, fromSerial, toSerial_, cfg) {
     const inRange = d => d >= fromSerial && d <= toSerial_;
     const add = (o, k, v) => { o[k] = (o[k] || 0) + v; };
     const R = { totalMins: 0, byEmployee: {}, byActivity: {}, bySheet: {}, byEmpAct: {}, byFile: {},
-                filesPerAct: {}, items: {}, itemsByEmp: {}, daily: {}, averages: [] };
+                items: {}, daily: {}, summary: [] };
     for (const r of logRows) {
       const d = Math.floor(Number(r[0]));
       if (!isFinite(d) || !inRange(d)) continue;
-      const emp = String(r[1]), mins = Number(r[4]) || 0, file = String(r[6] || ""), act = String(r[8]);
+      const emp = String(r[1]), mins = Number(r[4]) || 0, file = String(r[6] || "");
+      let act = String(r[8]);
+      if (act === "Navigating / headings" || act === "Other tracker work") act = "Other";
       R.totalMins += mins;
       add(R.byEmployee, emp, mins);
       add(R.byActivity, act, mins);
@@ -200,26 +207,25 @@
         R.byFile[file] = R.byFile[file] || { mins: 0, acts: {} };
         R.byFile[file].mins += mins;
         add(R.byFile[file].acts, act, mins);
-        (R.filesPerAct[act] = R.filesPerAct[act] || new Set()).add(file);
       }
-      const dk = d + "|" + emp + "|" + act;
-      add(R.daily, dk, mins);
+      add(R.daily, d + "|" + emp + "|" + act, mins);
     }
+    const seen = new Set();
     for (const r of itemRows) {
       const d = Math.floor(Number(r[0]));
       if (!isFinite(d) || !inRange(d)) continue;
-      const emp = String(r[2]), item = String(r[5]);
+      const item = String(r[5]), detail = String(r[6] || "");
+      if (detail) {                         // e.g. invoice #2 on a row is counted only once
+        const k = item + "|" + detail;
+        if (seen.has(k)) continue;
+        seen.add(k);
+      }
       add(R.items, item, 1);
-      R.itemsByEmp[emp] = R.itemsByEmp[emp] || {};
-      add(R.itemsByEmp[emp], item, 1);
     }
-    for (const a of (cfg.averages || [])) {
-      const mins = a.activities.reduce((s, x) => s + (R.byActivity[x] || 0), 0);
-      const count = [].concat(a.items || a.item).reduce((n, x) => n + (R.items[x] || 0), 0);
-      const files = new Set();
-      a.activities.forEach(x => (R.filesPerAct[x] || new Set()).forEach(f => files.add(f)));
-      R.averages.push({ label: a.label, mins, count, avg: count ? mins / count : null,
-                        files: files.size, perFile: files.size ? mins / files.size : null });
+    for (const a of (cfg.summary || [])) {
+      const mins = a.activities.reduce((n, x) => n + (R.byActivity[x] || 0), 0);
+      const count = [].concat(a.items || []).reduce((n, x) => n + (R.items[x] || 0), 0);
+      R.summary.push({ label: a.label, mins, count, avg: count ? mins / count : null });
     }
     return R;
   }

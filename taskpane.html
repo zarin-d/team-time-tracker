@@ -30,6 +30,7 @@
   th { color:var(--muted); font-weight:600; }
   .err { color:#b42318; font-size:12px; }
   a { color:var(--accent); }
+  #labelRows label { display:block; margin-top:8px; }
 </style>
 </head>
 <body>
@@ -83,13 +84,18 @@
       <button class="ghost" id="sheetBtn">Full report to a sheet</button>
     </div>
     <div id="repOut"></div>
+    <p class="muted" style="margin-top:20px"><a href="#" id="labelsLink">Rename activities</a> (saved in this workbook only)</p>
+    <div id="labels" hidden>
+      <div id="labelRows"></div>
+      <div class="row"><button class="ghost" id="saveLabels">Save names</button> <span class="muted" id="labelMsg"></span></div>
+    </div>
     <p class="muted" style="margin-top:24px">Testing only:</p>
     <button class="ghost" id="clearBtn">Delete all tracked data</button>
   </div>
 </div>
 
-<script src="config.js?v=5"></script>
-<script src="core.js?v=5"></script>
-<script src="app.js?v=5"></script>
+<script src="config.js?v=6"></script>
+<script src="core.js?v=6"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>

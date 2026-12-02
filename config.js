@@ -37,29 +37,31 @@ window.PTT_CONFIG = {
   ],
 
   // ---- What counts as "1 item done": a cell in these columns goes from empty to filled ----
+  // oncePerBlock: count only once per block of columns on a row (each invoice # is a block of 10 columns)
   items: [
-    { name: "New request",            columns: "A" },
-    { name: "Quote sent",             columns: "AH" },
-    { name: "Approval received",      columns: "AK" },
-    { name: "Approval revision",      columns: "BE,BG,BI,BK" },
-    { name: "Case assigned",          columns: "AM" },
-    { name: "Report - preliminary",   columns: "AU" },
-    { name: "Report - follow-up",     columns: "AV" },
-    { name: "Report sent for QA",     columns: "BB" },
-    { name: "Report - final",         columns: "BC" },
-    { name: "File closed",            columns: "BN" },
-    { name: "Invoice sent to client", columns: "CC,CM,CW,DG,DQ,EA,EK,EU,FE,FO" }
+    { name: "New request",          columns: "A" },
+    { name: "Quote sent",           columns: "AH" },
+    { name: "Approval received",    columns: "AK" },
+    { name: "Approval revision",    columns: "BE,BG,BI,BK" },
+    { name: "Case assigned",        columns: "AM" },
+    { name: "Report - preliminary", columns: "AU" },
+    { name: "Report - follow-up",   columns: "AV" },
+    { name: "Report - final",       columns: "BC" },
+    { name: "File closed",          columns: "BN" },
+    { name: "Invoice",              columns: "CA:CC,CK:CM,CU:CW,DE:DG,DO:DQ,DY:EA,EI:EK,ES:EU,FC:FE,FM:FO",
+      oncePerBlock: { start: "BU", width: 10 } }
   ],
 
-  // ---- Averages shown in the report: time in these activities / number of items ----
-  averages: [
-    { label: "Minutes per new request",        activities: ["New request entry & intake"], item: "New request" },
-    { label: "Minutes per quote",              activities: ["Quote preparation"], item: "Quote sent" },
-    { label: "Minutes per approval",           activities: ["Approval - initial"], item: "Approval received" },
-    { label: "Minutes per approval revision",  activities: ["Approval - revisions"], item: "Approval revision" },
-    { label: "Minutes per case assigned",      activities: ["Case assignment & scheduling"], item: "Case assigned" },
-    { label: "Minutes per report (prelim, follow-up or final)", activities: ["Report review & QA"],
+  // ---- "Work done" table in the report: items done, minutes spent, average minutes each ----
+  summary: [
+    { label: "New requests",       activities: ["New request entry & intake"], items: ["New request"] },
+    { label: "Quotes",             activities: ["Quote preparation"], items: ["Quote sent"] },
+    { label: "Approvals",          activities: ["Approval - initial"], items: ["Approval received"] },
+    { label: "Approval revisions", activities: ["Approval - revisions"], items: ["Approval revision"] },
+    { label: "Case assignments",   activities: ["Case assignment & scheduling"], items: ["Case assigned"] },
+    { label: "Reports (preliminary, follow-up and final)", activities: ["Report review & QA"],
       items: ["Report - preliminary", "Report - follow-up", "Report - final"] },
-    { label: "Minutes per invoice",            activities: ["Invoice review & prep", "Invoice submission"], item: "Invoice sent to client" }
+    { label: "Invoices",           activities: ["Invoice review & prep", "Invoice submission"], items: ["Invoice"] },
+    { label: "Files closed",       activities: ["File close"], items: ["File closed"] }
   ]
 };
