@@ -209,7 +209,7 @@
     $("err").textContent = lastError ? "Problem: " + lastError : "";
     $("diag").textContent = "Clicks seen: " + diag.events +
       (diag.lastEvent ? " (last " + new Date(diag.lastEvent).toLocaleTimeString() + ")" : "") +
-      (diag.timeouts ? " · delays: " + diag.timeouts : "") + " · version 11";
+      (diag.timeouts ? " · delays: " + diag.timeouts : "") + " · version 12";
   }
 
   // ---------- report ----------
@@ -328,7 +328,6 @@
     block("Work done", ["Work", "Number done", "Minutes spent", "Average minutes each"],
       R.summary.map(x => [L(x.label), x.count, mn(x.mins), x.avg === null ? "" : mn(x.avg)]),
       "Average minutes each = minutes spent ÷ number done.");
-    block("Time by sheet (minutes)", ["Sheet", "Minutes"], sortDesc(R.bySheet).map(([k, v]) => [k, mn(v)]));
     block("Daily timesheet (minutes)", ["Date", "Person", "Activity", "Minutes"],
       Object.entries(R.daily).sort().map(([k, m]) => { const [d, e, a] = k.split("|"); return [PTT.serialToLabel(+d), e, L(a), mn(m)]; }));
     block("Time by File ID (minutes)", ["File ID", "Minutes", "Main activity"],
