@@ -209,7 +209,7 @@
     $("err").textContent = lastError ? "Problem: " + lastError : "";
     $("diag").textContent = "Clicks seen: " + diag.events +
       (diag.lastEvent ? " (last " + new Date(diag.lastEvent).toLocaleTimeString() + ")" : "") +
-      (diag.timeouts ? " · delays: " + diag.timeouts : "") + " · version 12";
+      (diag.timeouts ? " · delays: " + diag.timeouts : "") + " · version 13";
   }
 
   // ---------- report ----------

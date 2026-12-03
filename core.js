@@ -65,6 +65,7 @@
       (cfg.items || []).forEach(x => { this.itemCfg[x.name] = x; });
       this.idleMs = cfg.idleMinutes * 60000;
       this.seg = null;
+      this.away = null;
       this.lastEventAt = 0;
       this.out = { log: [], items: [] };
     }
@@ -86,67 +87,84 @@
       return this.activityOf(col) || "Other";
     }
 
-    // Stopped working in the tracker (idle, or switched to another tab/program).
-    // Remember which file we were on: if the person comes back to the SAME file soon,
-    // the time away is counted as work on that file (e.g. quoting sheet, Connect, PDF).
+    // ---- Time outside the tracker ----
+    // Two cases are treated as work outside the tracker (quoting sheet, Connect, PDFs...):
+    //  1. A quiet spell of more than `outsideAfterMinutes` with no clicks, after which the person
+    //     carries on with the same file.
+    //  2. The person stops working long enough for the tool to pause (idle, or the browser tab
+    //     is hidden), then comes back to the SAME file within `maxAwayMinutes`.
+    // In both cases the time is credited to that file, under what they do when they come back.
+    // Clicking around other rows first does not lose it; editing a different file does.
+
     checkIdle(now) {
       if (this.seg && now - this.lastEventAt > this.idleMs) {
-        const end = this.lastEventAt + this.cfg.idleCreditSeconds * 1000;
-        const key = this.seg.key;
-        this.close(end);
-        this.away = { key, since: end };
+        this.leave(this.lastEventAt + this.cfg.idleCreditSeconds * 1000);
       }
+    }
+
+    // stop timing the current file and remember it, in case the person comes back to it
+    leave(end) {
+      const s = this.seg;
+      if (!s) return;
+      this.close(end);
+      this.away = s.fileId ? { key: s.key, since: s.lastAt, back: 0 } : null;
     }
 
     open(ctx, now) {
       this.seg = { key: ctx.key, sheet: ctx.sheet, fileId: ctx.fileId, row: ctx.row,
                    start: now, lastAt: now, curGroup: null, firstGroup: null, secs: {}, edits: {},
-                   awayStart: 0, awayMs: 0 };
+                   outside: {}, pending: 0, awayStart: 0 };
     }
 
     credit(now) {
       const s = this.seg;
       if (!s) return;
-      if (s.curGroup && now > s.lastAt) s.secs[s.curGroup] = (s.secs[s.curGroup] || 0) + (now - s.lastAt);
+      const gap = now - s.lastAt;
+      if (gap > 0) {
+        if (gap > (this.cfg.outsideAfterMinutes || 2) * 60000) s.pending += gap;   // quiet spell: likely outside
+        else if (s.curGroup) s.secs[s.curGroup] = (s.secs[s.curGroup] || 0) + gap;
+      }
       s.lastAt = Math.max(s.lastAt, now);
+    }
+
+    // give any pending outside time to the activity the person is doing now
+    settle(group) {
+      const s = this.seg;
+      if (s && s.pending) { s.outside[group] = (s.outside[group] || 0) + s.pending; s.pending = 0; }
     }
 
     close(end) {
       const s = this.seg;
       if (!s) return;
       this.credit(end);
-      const dur = Math.max(0, s.lastAt - s.start);
       this.seg = null;
-      const pick = obj => Object.keys(obj).sort((a, b) => obj[b] - obj[a])[0];
-      if (s.awayMs > 0) {
-        // time spent outside the tracker before coming back to this file
-        const g = pick(s.edits) || s.firstGroup || "Other";
-        this.out.log.push([
-          Math.floor(toSerial(s.awayStart)), this.user, toSerial(s.awayStart), toSerial(s.start),
-          Math.round(s.awayMs / 600) / 100, s.sheet, s.fileId, s.row || "",
-          g, "Outside tracker", 0
-        ]);
+      // a quiet spell at the very end, with no return to this file, is not counted
+      s.pending = 0;
+      const row = (g, ms, mode, ed, from, to) => this.out.log.push([
+        Math.floor(toSerial(from)), this.user, toSerial(from), toSerial(to),
+        Math.round(ms / 600) / 100, s.sheet, s.fileId, s.row || "", g, mode, ed
+      ]);
+      for (const g of Object.keys(s.outside)) {
+        if (s.outside[g] >= 1000) row(g, s.outside[g], "Outside tracker", 0, s.awayStart || s.start, s.lastAt);
       }
-      if (dur < this.cfg.minSegmentSeconds * 1000) return;
-      // One row per activity worked on during this visit to the file,
-      // with the time actually spent in that activity's columns.
+      const inside = Object.values(s.secs).reduce((a, b) => a + b, 0);
+      if (inside < this.cfg.minSegmentSeconds * 1000 && !Object.keys(s.edits).length) return;   // just clicking past
       const groups = new Set([...Object.keys(s.secs), ...Object.keys(s.edits)]);
       for (const g of groups) {
         const ms = s.secs[g] || 0, ed = s.edits[g] || 0;
         if (ms < 1000 && !ed) continue;
-        this.out.log.push([
-          Math.floor(toSerial(s.start)), this.user, toSerial(s.start), toSerial(s.lastAt),
-          Math.round(ms / 600) / 100, s.sheet, s.fileId, s.row || "",
-          g, ed ? "Editing" : "Viewing", ed
-        ]);
+        row(g, ms, ed ? "Editing" : "Viewing", ed, s.start, s.lastAt);
       }
     }
 
     async moveTo(worksheetId, address, now) {
       const { col, row, single } = parseAddress(address);
       const sheet = await this.io.sheetName(worksheetId);
-      const away = this.away;
-      this.away = null;
+      const limit = (this.cfg.maxAwayMinutes || 0) * 60000;
+      if (this.away) {
+        if (!this.away.back) this.away.back = now;                       // first sign of being back
+        if (this.away.back - this.away.since > limit) this.away = null;   // away too long
+      }
       if (this.ignored(sheet)) {          // the tool's own sheets (e.g. TT_Report) are not work time
         if (this.seg) this.close(now);
         this.lastEventAt = now;
@@ -156,10 +174,11 @@
       if (!this.seg || this.seg.key !== ctx.key) {
         if (this.seg) this.close(now);
         this.open(ctx, now);
-        const maxAway = (this.cfg.maxAwayMinutes || 0) * 60000;
-        if (away && ctx.fileId && away.key === ctx.key && now > away.since && now - away.since <= maxAway) {
-          this.seg.awayStart = away.since;
-          this.seg.awayMs = now - away.since;
+        const a = this.away;
+        if (a && ctx.fileId && a.key === ctx.key && a.back > a.since) {
+          this.seg.pending = a.back - a.since;
+          this.seg.awayStart = a.since;
+          this.away = null;
         }
       } else {
         this.credit(now);
@@ -172,7 +191,8 @@
 
     async selection(ev, now) {
       this.checkIdle(now);
-      await this.moveTo(ev.worksheetId, ev.address, now);
+      const r = await this.moveTo(ev.worksheetId, ev.address, now);
+      if (r && this.seg) this.settle(this.seg.curGroup);
     }
 
     async change(ev, now) {
@@ -180,7 +200,9 @@
       this.checkIdle(now);
       const r = await this.moveTo(ev.worksheetId, ev.address, now);
       if (!r || r.row < this.cfg.dataStartRow) return;
+      if (this.away && this.away.key !== r.ctx.key) this.away = null;   // moved on to other work
       const g = this.seg.curGroup;
+      this.settle(g);
       this.seg.edits[g] = (this.seg.edits[g] || 0) + 1;
       const item = this.itemOf(r.col);
       const d = ev.details;
@@ -198,12 +220,12 @@
 
     hidden(now, rememberFile) {
       this.checkIdle(now);
-      if (this.seg) {
-        const key = this.seg.key;
-        this.close(now);
-        if (rememberFile !== false) this.away = { key, since: now };
+      if (rememberFile === false) {
+        if (this.seg) this.close(now);
+        this.away = null;
+      } else if (this.seg) {
+        this.leave(now);
       }
-      if (rememberFile === false) this.away = null;
     }
 
     take() {

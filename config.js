@@ -20,6 +20,9 @@ window.PTT_CONFIG = {
   // Time spent outside the tracker (quoting sheet, Connect, PDFs...) is counted for a file
   // if the person comes back to the SAME file within this many minutes. 0 = switch off.
   maxAwayMinutes: 20,
+  // A pause of more than this many minutes with no clicks, before carrying on with the same file,
+  // is shown as time outside the tracker (still counted for that file)
+  outsideAfterMinutes: 2,
   // Ignore very short stops on a row (scrolling / clicking past)
   minSegmentSeconds: 5,
   // Save the log at least this often while someone is busy (minutes)
