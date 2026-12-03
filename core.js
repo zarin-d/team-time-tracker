@@ -197,6 +197,8 @@
 
     async change(ev, now) {
       if (ev.source && ev.source !== "Local") return;   // a co-author's edit, not ours
+      // the tool saving its own records (TT_ sheets) is not the person working
+      if (this.ignored(await this.io.sheetName(ev.worksheetId))) return;
       this.checkIdle(now);
       const r = await this.moveTo(ev.worksheetId, ev.address, now);
       if (!r || r.row < this.cfg.dataStartRow) return;
@@ -216,6 +218,20 @@
           this.out.items.push([Math.floor(toSerial(now)), toSerial(now), this.user, r.sheet, r.ctx.fileId, item, detail]);
         }
       }
+    }
+
+    // Save what has been timed so far on the current file, and carry on timing it
+    // (used by "Save now" and the report, so they never interrupt tracking)
+    checkpoint(now) {
+      this.checkIdle(now);
+      const s = this.seg;
+      if (!s) return;
+      this.credit(now);
+      const keep = { pending: s.pending, awayStart: s.awayStart, cur: s.curGroup, first: s.firstGroup };
+      s.pending = 0;
+      this.close(now);
+      this.open({ key: s.key, sheet: s.sheet, fileId: s.fileId, row: s.row }, now);
+      Object.assign(this.seg, { pending: keep.pending, awayStart: keep.awayStart, curGroup: keep.cur, firstGroup: keep.first });
     }
 
     hidden(now, rememberFile) {

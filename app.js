@@ -209,7 +209,7 @@
     $("err").textContent = lastError ? "Problem: " + lastError : "";
     $("diag").textContent = "Clicks seen: " + diag.events +
       (diag.lastEvent ? " (last " + new Date(diag.lastEvent).toLocaleTimeString() + ")" : "") +
-      (diag.timeouts ? " · delays: " + diag.timeouts : "") + " · version 13";
+      (diag.timeouts ? " · delays: " + diag.timeouts : "") + " · version 14";
   }
 
   // ---------- report ----------
@@ -286,7 +286,7 @@
   }
 
   async function getReport() {
-    if (tracker) tracker.hidden(Date.now(), false);   // include the task you are on right now
+    if (tracker) tracker.checkpoint(Date.now());   // include the task you are on right now, keep tracking
     await save(true);
     const { logs, items } = await readAll();
     const [from, to] = periodRange($("period").value);
@@ -419,7 +419,18 @@
       store.set("ptt_user", user);
       start().catch(e => { lastError = e.message; render(); });
     };
-    $("saveBtn").onclick = () => enqueue(async () => { await save(true); render(); });
+    $("saveBtn").onclick = () => {
+      $("saveMsg").textContent = "Saving…";
+      enqueue(async () => {
+        if (tracker) tracker.checkpoint(Date.now());
+        collect();
+        const n = buffer.log.length + buffer.items.length;
+        await save(true);
+        $("saveMsg").textContent = n ? "Saved at " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                                     : "Nothing new to save yet";
+        render();
+      });
+    };
     $("repBtn").onclick = () => enqueue(showReport);
     $("sheetBtn").onclick = () => enqueue(writeReportSheet);
     $("clearBtn").onclick = () => enqueue(clearData);
