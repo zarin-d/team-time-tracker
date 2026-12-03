@@ -23,8 +23,19 @@
   const sheetNames = new Map();
   const keyCache = new Map();
 
+  // Run one task at a time, but never let a stuck Excel request block everything after it
+  const diag = { events: 0, lastEvent: 0, timeouts: 0 };
+  function withTimeout(p, ms) {
+    return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("Excel did not respond in time")), ms))]);
+  }
   function enqueue(fn) {
-    queue = queue.then(fn).catch(err => { lastError = String(err && err.message || err); render(); });
+    queue = queue.then(() => withTimeout(Promise.resolve().then(fn), 20000))
+      .catch(err => {
+        const msg = String(err && err.message || err);
+        if (/did not respond/.test(msg)) diag.timeouts++;
+        lastError = msg;
+        try { render(); } catch (e) { /* ignore */ }
+      });
   }
   const userKey = () => String(user || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 20) || "User";
 
@@ -46,12 +57,14 @@
     const k = id + "|" + row, hit = keyCache.get(k), now = Date.now();
     if (hit && now - hit.t < 60000) return hit.v;
     let v = "";
-    await Excel.run(async ctx => {
-      const r = ctx.workbook.worksheets.getItem(id).getRange(cfg.keyColumn + row);
-      r.load("values");
-      await ctx.sync();
-      v = r.values[0][0];
-    });
+    try {
+      await withTimeout(Excel.run(async ctx => {
+        const r = ctx.workbook.worksheets.getItem(id).getRange(cfg.keyColumn + row);
+        r.load("values");
+        await ctx.sync();
+        v = r.values[0][0];
+      }), 8000);
+    } catch (e) { lastError = "Could not read File ID: " + (e.message || e); }
     v = v === null || v === undefined ? "" : String(v);
     keyCache.set(k, { v, t: now });
     return v;
@@ -127,8 +140,8 @@
 
     await Excel.run(async ctx => {
       const ws = ctx.workbook.worksheets;
-      ws.onSelectionChanged.add(ev => { const t = Date.now(); enqueue(async () => { await tracker.selection(ev, t); collect(); render(); }); });
-      ws.onChanged.add(ev => { const t = Date.now(); enqueue(async () => { await tracker.change(ev, t); collect(); render(); }); });
+      ws.onSelectionChanged.add(ev => { const t = Date.now(); diag.events++; diag.lastEvent = t; enqueue(async () => { await tracker.selection(ev, t); collect(); render(); }); });
+      ws.onChanged.add(ev => { const t = Date.now(); diag.events++; diag.lastEvent = t; enqueue(async () => { await tracker.change(ev, t); collect(); render(); }); });
       ws.onAdded.add(() => enqueue(loadSheetNames));
       await ctx.sync();
       // start from wherever the cursor is now
@@ -165,6 +178,7 @@
       enqueue(async () => { tracker.checkIdle(t); await save(false); render(); });
     }, 15000);
     enqueue(() => save(true));   // anything left from last time
+    setInterval(() => { try { render(); } catch (e) { /* ignore */ } }, 5000);
     render();
   }
 
@@ -193,6 +207,9 @@
     $("saved").textContent = ls ? new Date(ls).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "not yet";
     $("pending").textContent = buffer.log.length + buffer.items.length;
     $("err").textContent = lastError ? "Problem: " + lastError : "";
+    $("diag").textContent = "Clicks seen: " + diag.events +
+      (diag.lastEvent ? " (last " + new Date(diag.lastEvent).toLocaleTimeString() + ")" : "") +
+      (diag.timeouts ? " · delays: " + diag.timeouts : "") + " · version 9";
   }
 
   // ---------- report ----------
