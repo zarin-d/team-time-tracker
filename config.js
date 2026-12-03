@@ -19,7 +19,7 @@ window.PTT_CONFIG = {
   idleCreditSeconds: 60,
   // Time spent outside the tracker (quoting sheet, Connect, PDFs...) is counted for a file
   // if the person comes back to the SAME file within this many minutes. 0 = switch off.
-  maxAwayMinutes: 30,
+  maxAwayMinutes: 20,
   // Ignore very short stops on a row (scrolling / clicking past)
   minSegmentSeconds: 5,
   // Save the log at least this often while someone is busy (minutes)

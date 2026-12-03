@@ -157,7 +157,7 @@
         if (this.seg) this.close(now);
         this.open(ctx, now);
         const maxAway = (this.cfg.maxAwayMinutes || 0) * 60000;
-        if (away && away.key === ctx.key && now > away.since && now - away.since <= maxAway) {
+        if (away && ctx.fileId && away.key === ctx.key && now > away.since && now - away.since <= maxAway) {
           this.seg.awayStart = away.since;
           this.seg.awayMs = now - away.since;
         }
