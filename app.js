@@ -209,7 +209,7 @@
     $("err").textContent = lastError ? "Problem: " + lastError : "";
     $("diag").textContent = "Clicks seen: " + diag.events +
       (diag.lastEvent ? " (last " + new Date(diag.lastEvent).toLocaleTimeString() + ")" : "") +
-      (diag.timeouts ? " · delays: " + diag.timeouts : "") + " · version 9";
+      (diag.timeouts ? " · delays: " + diag.timeouts : "") + " · version 10";
   }
 
   // ---------- report ----------
@@ -286,7 +286,7 @@
   }
 
   async function getReport() {
-    if (tracker) tracker.hidden(Date.now());   // include the task you are on right now
+    if (tracker) tracker.hidden(Date.now(), false);   // include the task you are on right now
     await save(true);
     const { logs, items } = await readAll();
     const [from, to] = periodRange($("period").value);
@@ -298,6 +298,7 @@
     const R = await getReport();
     if (!R.totalMins && !Object.keys(R.items).length) { $("repOut").innerHTML = "<p>No time recorded for this period yet.</p>"; return; }
     let h = "<h3>Total time: " + mn(R.totalMins) + " minutes (" + hm(R.totalMins) + ")</h3>";
+    if (R.outsideMins) h += '<p class="muted">Includes ' + mn(R.outsideMins) + " minutes estimated outside the tracker (e.g. quoting sheet, Connect, PDFs).</p>";
     h += "<h4>Time by activity</h4>" + table(["Activity", "Minutes", "%"],
       sortDesc(R.byActivity).map(([k, v]) => [L(k), mn(v), pct(v, R.totalMins)]));
     h += "<h4>Work done</h4>" + table(["Work", "Done", "Minutes", "Avg each"],
@@ -315,7 +316,11 @@
     const blocks = [];
     const block = (title, head, rows, note) => blocks.push({ title, head, rows, note });
 
-    block("Total time", ["Minutes", "Hours"], [[mn(R.totalMins), hm(R.totalMins)]]);
+    block("Total time", ["", "Minutes", "Hours"], [
+      ["Total", mn(R.totalMins), hm(R.totalMins)],
+      ["  of which in the tracker", mn(R.totalMins - R.outsideMins), hm(R.totalMins - R.outsideMins)],
+      ["  of which outside the tracker (estimated)", mn(R.outsideMins), hm(R.outsideMins)]],
+      "Outside time = time away from the tracker before returning to the same File ID (max " + cfg.maxAwayMinutes + " min).");
     const actRows = sortDesc(R.byActivity).map(([a, v]) =>
       [L(a), ...people.map(p => mn((R.byEmpAct[p] || {})[a])), mn(v), pct(v, R.totalMins)]);
     actRows.push(["Total", ...people.map(p => mn(R.byEmployee[p])), mn(R.totalMins), "100%"]);

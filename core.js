@@ -86,15 +86,22 @@
       return this.activityOf(col) || "Other";
     }
 
+    // Stopped working in the tracker (idle, or switched to another tab/program).
+    // Remember which file we were on: if the person comes back to the SAME file soon,
+    // the time away is counted as work on that file (e.g. quoting sheet, Connect, PDF).
     checkIdle(now) {
       if (this.seg && now - this.lastEventAt > this.idleMs) {
-        this.close(this.lastEventAt + this.cfg.idleCreditSeconds * 1000);
+        const end = this.lastEventAt + this.cfg.idleCreditSeconds * 1000;
+        const key = this.seg.key;
+        this.close(end);
+        this.away = { key, since: end };
       }
     }
 
     open(ctx, now) {
       this.seg = { key: ctx.key, sheet: ctx.sheet, fileId: ctx.fileId, row: ctx.row,
-                   start: now, lastAt: now, curGroup: null, secs: {}, edits: {} };
+                   start: now, lastAt: now, curGroup: null, firstGroup: null, secs: {}, edits: {},
+                   awayStart: 0, awayMs: 0 };
     }
 
     credit(now) {
@@ -110,6 +117,16 @@
       this.credit(end);
       const dur = Math.max(0, s.lastAt - s.start);
       this.seg = null;
+      const pick = obj => Object.keys(obj).sort((a, b) => obj[b] - obj[a])[0];
+      if (s.awayMs > 0) {
+        // time spent outside the tracker before coming back to this file
+        const g = pick(s.edits) || s.firstGroup || "Other";
+        this.out.log.push([
+          Math.floor(toSerial(s.awayStart)), this.user, toSerial(s.awayStart), toSerial(s.start),
+          Math.round(s.awayMs / 600) / 100, s.sheet, s.fileId, s.row || "",
+          g, "Outside tracker", 0
+        ]);
+      }
       if (dur < this.cfg.minSegmentSeconds * 1000) return;
       // One row per activity worked on during this visit to the file,
       // with the time actually spent in that activity's columns.
@@ -128,6 +145,8 @@
     async moveTo(worksheetId, address, now) {
       const { col, row, single } = parseAddress(address);
       const sheet = await this.io.sheetName(worksheetId);
+      const away = this.away;
+      this.away = null;
       if (this.ignored(sheet)) {          // the tool's own sheets (e.g. TT_Report) are not work time
         if (this.seg) this.close(now);
         this.lastEventAt = now;
@@ -137,10 +156,16 @@
       if (!this.seg || this.seg.key !== ctx.key) {
         if (this.seg) this.close(now);
         this.open(ctx, now);
+        const maxAway = (this.cfg.maxAwayMinutes || 0) * 60000;
+        if (away && away.key === ctx.key && now > away.since && now - away.since <= maxAway) {
+          this.seg.awayStart = away.since;
+          this.seg.awayMs = now - away.since;
+        }
       } else {
         this.credit(now);
       }
       this.seg.curGroup = this.groupFor(sheet, col, row);
+      if (!this.seg.firstGroup) this.seg.firstGroup = this.seg.curGroup;
       this.lastEventAt = now;
       return { col, row, single, sheet, ctx };
     }
@@ -171,9 +196,14 @@
       }
     }
 
-    hidden(now) {
+    hidden(now, rememberFile) {
       this.checkIdle(now);
-      if (this.seg) this.close(now);
+      if (this.seg) {
+        const key = this.seg.key;
+        this.close(now);
+        if (rememberFile !== false) this.away = { key, since: now };
+      }
+      if (rememberFile === false) this.away = null;
     }
 
     take() {
@@ -189,7 +219,7 @@
   function buildReport(logRows, itemRows, fromSerial, toSerial_, cfg) {
     const inRange = d => d >= fromSerial && d <= toSerial_;
     const add = (o, k, v) => { o[k] = (o[k] || 0) + v; };
-    const R = { totalMins: 0, byEmployee: {}, byActivity: {}, bySheet: {}, byEmpAct: {}, byFile: {},
+    const R = { totalMins: 0, outsideMins: 0, byEmployee: {}, byActivity: {}, bySheet: {}, byEmpAct: {}, byFile: {},
                 items: {}, daily: {}, summary: [] };
     for (const r of logRows) {
       const d = Math.floor(Number(r[0]));
@@ -198,6 +228,7 @@
       let act = String(r[8]);
       if (act === "Navigating / headings" || act === "Other tracker work") act = "Other";
       R.totalMins += mins;
+      if (String(r[9]) === "Outside tracker") R.outsideMins += mins;
       add(R.byEmployee, emp, mins);
       add(R.byActivity, act, mins);
       add(R.bySheet, String(r[5]), mins);
