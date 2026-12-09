@@ -220,7 +220,7 @@
     $("saved").textContent = ls ? new Date(ls).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "not yet";
     $("pending").textContent = buffer.log.length + buffer.items.length;
     $("err").textContent = lastError ? "Problem: " + lastError : "";
-    $("diag").textContent = "Clicks seen " + diag.events + (diag.timeouts ? " · delays " + diag.timeouts : "") + " · version 18";
+    $("diag").textContent = "Clicks seen " + diag.events + (diag.timeouts ? " · delays " + diag.timeouts : "") + " · version 19";
   }
 
 
@@ -556,6 +556,7 @@
       sheetTitle(ws, "Time Report", "Period: " + periodText + "   ·   Created " + stamp);
       let r = 3;
 
+      const tTotal = r;
       r = writeTable(ws, r, "Total time", ["", "Minutes", "Hours", "Notes"], [
         ["In the tracker", mn(R.totalMins - R.outsideMins), hm(R.totalMins - R.outsideMins), ""],
         ["Outside the tracker (estimated)", mn(R.outsideMins), hm(R.outsideMins), ""],
@@ -572,15 +573,17 @@
           return [L(a), ...allPeople.map(p => mn((A.byEmpAct[p] || {})[a])), mn(b.tool), b.delta ? mn(b.delta) : "", mn(b.final),
                   A.final ? b.final / A.final : 0, notesText(b.notes)]; });
       actRows.push(["Total", ...allPeople.map(p => mn(A.byEmp[p])), mn(A.tool), A.delta ? mn(A.delta) : "", mn(A.final), 1, ""]);
+      const tAct = r, actLabels = actRows.slice(0, -1).map(x => x[0]);
       r = writeTable(ws, r, "Time by activity (minutes)",
         ["Activity", ...allPeople, "Tool minutes", "Staff adjustments", "Final minutes", "% of time", "Notes"], actRows,
         { numCols: [...allPeople.map((_, i) => i + 1), pc + 1, pc + 2, pc + 3], pctCols: [pc + 4], textCols: [pc + 5], totalRow: true,
-          note: "Person columns show final minutes." });
+          note: "Calculated from the daily timesheet below. Person columns show final minutes." });
 
+      const tWork = r;
       r = writeTable(ws, r, "Work done",
         ["Work", "Number done", "Tool minutes", "Staff adjustments", "Final minutes", "Average minutes each", "Notes"],
         A.summary.map(x => [L(x.label), x.count, mn(x.tool), x.delta ? mn(x.delta) : "", mn(x.final), x.avg === null ? "" : mn(x.avg), notesText(x.notes)]),
-        { numCols: [2, 3, 4, 5], textCols: [6], note: "Average minutes each = final minutes ÷ number done." });
+        { numCols: [2, 3, 4, 5], textCols: [6], note: "Calculated from the daily timesheet below. Average minutes each = final minutes ÷ number done." });
 
       // daily timesheet: the place to type corrections
       const SPARE_DAYS = 5;
@@ -591,7 +594,7 @@
       r = writeTable(ws, r, "Daily timesheet (minutes)",
         ["Date", "Person", "Activity", "Tool minutes", "Adjusted minutes", "Notes", "Final minutes"], dRows.concat([dTot]),
         { numCols: [3, 4, 6], textCols: [0, 1, 2, 5], totalRow: true,
-          note: "If the tool missed time, type the correct total in Adjusted minutes and the reason in Notes. Use an empty yellow row for time the tool did not record at all (date, initials, activity). Then click Create full report again: the tables above update, and your entries are kept." });
+          note: "This is the only place to make corrections. If the tool missed time, type the correct total in Adjusted minutes and the reason in Notes. Use an empty yellow row for time the tool did not record at all (date, initials, activity from the list). The tables above update straight away, and your entries are kept when the report is rebuilt." });
       const top = dTitle + 1, n = dRows.length, first = top + 2, last = top + 1 + n;   // header row (0-based), data rows (1-based)
       ws.getRangeByIndexes(top + 1, 0, n, 1).numberFormat = dRows.map(() => ["yyyy-mm-dd"]);
       ws.getRangeByIndexes(top + 1, 4, n, 2).format.fill.color = INPUT;
@@ -605,6 +608,55 @@
       ws.getRangeByIndexes(top + 1 + n, 4, 1, 1).formulas = [['=IF(COUNT(E' + first + ':E' + last + ')=0,"",SUM(E' + first + ':E' + last + '))']];
       ws.getRangeByIndexes(top + 1 + n, 6, 1, 1).formulas = [['=SUM(G' + first + ':G' + last + ')']];
       ws.getRangeByIndexes(top + 1 + n, 4, 1, 3).numberFormat = [["0.0", "@", "0.0"]];
+
+      // ---- live links: the tables above recalculate from the daily timesheet as soon as it changes ----
+      const rng = c => "$" + c + "$" + first + ":$" + c + "$" + last;
+      const Gd = rng("G"), Dd = rng("D"), Ed = rng("E"), Fd = rng("F"), Bd = rng("B"), Cd = rng("C");
+      const qs = t => '"' + String(t).replace(/"/g, '""') + '"';
+      const hoursF = c => '=IF(' + c + '<0,"−","")&INT(ROUND(ABS(' + c + '),0)/60)&"h "&MOD(ROUND(ABS(' + c + '),0),60)&"m"';
+      // Total time: rows are In the tracker, Outside, Staff adjustments, Final total
+      const ta = tTotal + 2 + 2 + 1, tf = tTotal + 2 + 3 + 1;    // 1-based Excel rows
+      ws.getRangeByIndexes(ta - 1, 1, 1, 3).formulas = [['=SUM(' + Gd + ')-SUM(' + Dd + ')', hoursF("B" + ta),
+        '=IF(COUNT(' + Ed + ')=0,"",COUNT(' + Ed + ')&IF(COUNT(' + Ed + ')=1," adjusted entry"," adjusted entries")&" in the daily timesheet")']];
+      ws.getRangeByIndexes(tf - 1, 1, 1, 2).formulas = [['=SUM(' + Gd + ')', hoursF("B" + tf)]];
+      // Time by activity
+      const L1 = c => colLetter(c + 1);
+      const aFirst = tAct + 3, aTotal = aFirst + actLabels.length;      // 1-based rows
+      const toolC = L1(pc + 1), adjC = L1(pc + 2), finC = L1(pc + 3);
+      const actF = actLabels.map((_, i) => {
+        const er = aFirst + i, lab = "$A" + er;
+        return [...allPeople.map(p => '=SUMIFS(' + Gd + ',' + Bd + ',' + qs(p) + ',' + Cd + ',' + lab + ')'),
+                '=IF(ROUND(' + finC + er + '-' + toolC + er + ',1)=0,"",' + finC + er + '-' + toolC + er + ')',
+                '=SUMIFS(' + Gd + ',' + Cd + ',' + lab + ')',
+                '=IF(' + finC + aTotal + '=0,0,' + finC + er + '/' + finC + aTotal + ')',
+                '=TEXTJOIN("; ",TRUE,IF((' + Cd + '=' + lab + ')*(' + Fd + '<>""),' + Fd + ',""))'];
+      });
+      const totF = [...allPeople.map(p => '=SUMIFS(' + Gd + ',' + Bd + ',' + qs(p) + ')'),
+                    '=IF(ROUND(' + finC + aTotal + '-' + toolC + aTotal + ',1)=0,"",' + finC + aTotal + '-' + toolC + aTotal + ')',
+                    '=SUM(' + Gd + ')', '=1', '=""'];
+      const putRow = (row1, cols, vals) => cols.forEach((c, j) => { ws.getRangeByIndexes(row1 - 1, c, 1, 1).formulas = [[vals[j]]]; });
+      const actCols = [...allPeople.map((_, i) => i + 1), pc + 2, pc + 3, pc + 4, pc + 5];
+      actF.forEach((f, i) => putRow(aFirst + i, actCols, f));
+      putRow(aTotal, actCols, totF);
+      // Work done
+      const wFirst = tWork + 3;
+      A.summary.forEach((x, i) => {
+        const er = wFirst + i;
+        const labs = cfg.summary[i].activities.map(L);
+        const fin = '=' + labs.map(l => 'SUMIFS(' + Gd + ',' + Cd + ',' + qs(l) + ')').join('+');
+        const match = labs.map(l => '(' + Cd + '=' + qs(l) + ')').join('+');
+        putRow(er, [3, 4, 5, 6], [
+          '=IF(ROUND(E' + er + '-C' + er + ',1)=0,"",E' + er + '-C' + er + ')', fin,
+          '=IF(B' + er + '=0,"",E' + er + '/B' + er + ')',
+          '=TEXTJOIN("; ",TRUE,IF((' + match + ')*(' + Fd + '<>""),' + Fd + ',""))']);
+      });
+      // activity dropdown on the daily rows (list kept in hidden column Z)
+      const listNames = cfg.activities.map(a => L(a.name)).concat(["Other"]);
+      ws.getRangeByIndexes(0, 25, listNames.length, 1).values = listNames.map(x => [x]);
+      ws.getRange("Z:Z").columnHidden = true;
+      const dv = ws.getRangeByIndexes(top + 1, 2, n, 1).dataValidation;
+      dv.clear();
+      dv.rule = { list: { inCellDropDown: true, source: "=$Z$1:$Z$" + listNames.length } };
 
       const nt = ws.getRangeByIndexes(r, 0, 1, 1);
       nt.values = [["Time per case is on the TT_Cases tabs, one for each sheet of the tracker."]];
