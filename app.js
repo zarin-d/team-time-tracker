@@ -220,7 +220,7 @@
     $("saved").textContent = ls ? new Date(ls).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "not yet";
     $("pending").textContent = buffer.log.length + buffer.items.length;
     $("err").textContent = lastError ? "Problem: " + lastError : "";
-    $("diag").textContent = "Clicks seen " + diag.events + (diag.timeouts ? " · delays " + diag.timeouts : "") + " · version 16";
+    $("diag").textContent = "Clicks seen " + diag.events + (diag.timeouts ? " · delays " + diag.timeouts : "") + " · version 17";
   }
 
 
@@ -418,7 +418,9 @@
         const vals = u.values;
         const hi = vals.findIndex(row => String(row[0]).trim() === "File ID");
         if (hi < 0) return;
-        const ci = vals[hi].indexOf("Confirmed minutes"), ni = vals[hi].indexOf("Notes");
+        let ci = vals[hi].indexOf("Adjusted minutes");
+        if (ci < 0) ci = vals[hi].indexOf("Confirmed minutes");
+        const ni = vals[hi].indexOf("Notes");
         const sheet = sheetNames.find(sn => safeSheet("TT_Cases " + sn) === name) || name.replace(/^TT_Cases /, "");
         const m = out[sheet] = {};
         for (let i = hi + 1; i < vals.length; i++) {
@@ -437,7 +439,28 @@
     const R = await getReport();
     const { logs } = await readAll();
     const cases = PTT.buildCases(logs);
-    const kept = await readConfirmed(Object.keys(cases));
+    let trackerSheets = [];
+    await Excel.run(async ctx => {
+      const wss = ctx.workbook.worksheets;
+      wss.load("items/name,items/visibility");
+      await ctx.sync();
+      trackerSheets = wss.items.filter(w => !w.name.startsWith("TT_") && w.visibility === "Visible").map(w => w.name);
+    });
+    Object.keys(cases).forEach(sn => { if (!trackerSheets.includes(sn)) trackerSheets.push(sn); });
+    const kept = await readConfirmed(trackerSheets);
+    // final minutes per case: the adjusted figure where someone entered one, otherwise the tool's estimate
+    const isNum = v => v !== "" && v !== null && v !== undefined && !isNaN(Number(v));
+    function caseTotals(sheet) {
+      const data = cases[sheet] || {}, k = kept[sheet] || {};
+      const files = new Set([...Object.keys(data), ...Object.keys(k).filter(f => isNum(k[f].c))]);
+      let est = 0, fin = 0, adjusted = 0;
+      files.forEach(f => {
+        const e = data[f] ? data[f].mins : 0;
+        est += e;
+        if (k[f] && isNum(k[f].c)) { fin += Number(k[f].c); adjusted++; } else fin += e;
+      });
+      return { cases: files.size, est, fin, adjusted };
+    }
     const periodText = $("period").options[$("period").selectedIndex].text;
     const people = Object.keys(R.byEmployee).sort();
     const stamp = new Date().toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
@@ -472,38 +495,26 @@
         Object.entries(R.daily).sort().map(([k, m]) => { const [d, e, a] = k.split("|"); return [PTT.serialToLabel(+d), e, L(a), mn(m)]; }),
         { numCols: [3] });
 
-      // confirmed vs estimated, per tracker sheet (all dates; confirmed minutes come from the TT_Cases tabs)
-      const caseRows = Object.keys(cases).sort().map(sheet => {
-        const files = Object.keys(cases[sheet]);
-        const k = kept[sheet] || {};
-        const est = files.reduce((t, f) => t + cases[sheet][f].mins, 0);
-        const confirmedFiles = Object.keys(k).filter(f => k[f].c !== "" && !isNaN(Number(k[f].c)));
-        const conf = confirmedFiles.reduce((t, f) => t + Number(k[f].c), 0);
-        const estOfConfirmed = confirmedFiles.reduce((t, f) => t + (cases[sheet][f] ? cases[sheet][f].mins : 0), 0);
-        const withNotes = Object.keys(k).filter(f => String(k[f].no).trim() !== "").length;
-        return [sheet, files.length, mn(est), confirmedFiles.length, confirmedFiles.length ? mn(estOfConfirmed) : "",
-                confirmedFiles.length ? mn(conf) : "", withNotes];
-      });
-      if (caseRows.length) {
-        const tot = ["Total", ...[1, 2, 3, 4, 5, 6].map(i => {
-          const vals = caseRows.map(x => x[i]).filter(v => v !== "");
-          return vals.length ? mn(vals.reduce((a, b) => a + Number(b), 0)) : "";
-        })];
-        caseRows.push(tot);
-      }
-      r = writeTable(ws, r, "Time per case: estimated and confirmed (all dates)",
-        ["Tracker sheet", "Cases worked", "Estimated minutes", "Cases confirmed", "Estimated (confirmed cases)", "Confirmed minutes", "Cases with notes"],
-        caseRows, { numCols: [2, 4, 5], totalRow: caseRows.length > 0,
-          note: "Confirmed minutes and notes are entered per case on the TT_Cases tabs. Comparing the two estimated and confirmed columns shows how accurate the tool is." });
+      // estimated vs final time per tracker sheet (all dates)
+      const caseRows = trackerSheets.map(sheet => [sheet, caseTotals(sheet)])
+        .filter(([, t]) => t.cases > 0)
+        .map(([sheet, t]) => [sheet, t.cases, mn(t.est), t.adjusted, mn(t.fin)]);
+      if (caseRows.length) caseRows.push(["Total", ...[1, 2, 3, 4].map(i => mn(caseRows.reduce((a, x) => a + Number(x[i]), 0)))]);
+      r = writeTable(ws, r, "Time per case (all dates)",
+        ["Tracker sheet", "Cases", "Estimated minutes", "Cases adjusted by staff", "Final minutes"],
+        caseRows, { numCols: [2, 4], totalRow: caseRows.length > 0,
+          note: "Final minutes use the time staff entered in Adjusted minutes on the TT_Cases tabs where the tool missed time, and the tool's estimate everywhere else." });
 
       await fitColumns(ctx, ws, 3, 8, { 0: 210, d: 70 }, { 0: 300, d: 150 });
       ws.activate();
       await ctx.sync();
     });
 
-    // ---- 2. One case sheet per tracker sheet (all dates), keeping confirmed minutes and notes ----
-    for (const sheet of Object.keys(cases).sort()) {
+    // ---- 2. One case tab per tracker sheet (all dates), keeping adjusted minutes and notes ----
+    const SPARE = 5;   // empty rows for adding a case the tool did not record
+    for (const sheet of trackerSheets) {
       const name = safeSheet("TT_Cases " + sheet);
+      const data = cases[sheet] || {};
       await Excel.run(async ctx => {
         const keep = kept[sheet] || {};
         const old = ctx.workbook.worksheets.getItemOrNullObject(name);
@@ -511,45 +522,61 @@
         if (!old.isNullObject) { old.delete(); await ctx.sync(); }
         const ws = ctx.workbook.worksheets.add(name);
         sheetTitle(ws, "Time per case – " + sheet,
-          "All time recorded for cases on the “" + sheet + "” sheet   ·   Updated " + stamp +
-          "   ·   Yellow columns are for you: anything typed there is kept when the report is rebuilt.");
+          "All time recorded for cases on the \u201c" + sheet + "\u201d sheet   ·   Updated " + stamp);
+        const help = ws.getRange("A3");
+        help.values = [["If the tool missed time on a case, type the correct total in Adjusted minutes and the reason in Notes. " +
+                        "For a case it did not record at all, use an empty yellow row. Your entries are kept when the report is rebuilt."]];
+        help.format.font.set({ size: 10, color: "#7F6000", italic: true });
 
-        const files = Object.keys(cases[sheet]);
-        Object.keys(keep).forEach(f => { if (!cases[sheet][f]) files.push(f); });
-        files.sort((a, b) => (Number(a) || 0) - (Number(b) || 0) || a.localeCompare(b));
-        const usedActs = actNames.filter(a => files.some(f => cases[sheet][f] && cases[sheet][f].acts[a]));
+        const files = Object.keys(data);
+        Object.keys(keep).forEach(f => { if (!data[f]) files.push(f); });
+        files.sort((x, y) => (Number(x) || 0) - (Number(y) || 0) || x.localeCompare(y));
+        const usedActs = actNames.filter(a => files.some(f => data[f] && data[f].acts[a]));
         const block = cfg.billingBlockMinutes || 15;
-        const head = ["File ID", "Estimated minutes", "Outside tracker (est.)", "Rounded to " + block + " min",
-                      "Confirmed minutes", "Notes", ...usedActs.map(L), "People", "First worked", "Last worked"];
-        const top = 3;   // 0-based header row
+        const head = ["File ID", "Estimated minutes", "Outside tracker (est.)", "Adjusted minutes", "Notes",
+                      "Final minutes", "Rounded to " + block + " min", ...usedActs.map(L), "People", "First worked", "Last worked"];
+        const top = 4;   // 0-based header row
         const rows = files.map(f => {
-          const c = cases[sheet][f] || { mins: 0, outside: 0, acts: {}, people: new Set(), first: 0, last: 0 };
+          const c = data[f];
           const k = keep[f] || { c: "", no: "" };
-          return [f, mn(c.mins), mn(c.outside), Math.round(c.mins / block) * block, k.c, k.no,
-                  ...usedActs.map(a => c.acts[a] ? mn(c.acts[a]) : ""), [...c.people].join(", "),
-                  c.first ? PTT.serialToLabel(c.first) : "", c.last ? PTT.serialToLabel(c.last) : ""];
+          return [f, c ? mn(c.mins) : "", c ? mn(c.outside) : "", k.c, k.no, "", "",
+                  ...usedActs.map(a => c && c.acts[a] ? mn(c.acts[a]) : ""), c ? [...c.people].join(", ") : "",
+                  c ? PTT.serialToLabel(c.first) : "", c ? PTT.serialToLabel(c.last) : ""];
         });
-        const totals = ["Total", mn(rows.reduce((t, x) => t + (x[1] || 0), 0)), mn(rows.reduce((t, x) => t + (x[2] || 0), 0)),
-                        rows.reduce((t, x) => t + (x[3] || 0), 0), "", "", ...usedActs.map((a, i) => mn(rows.reduce((t, x) => t + (Number(x[6 + i]) || 0), 0))), "", "", ""];
-        writeTable(ws, top, null, head, rows.concat([totals]), { numCols: [1, 2, 4, ...usedActs.map((_, i) => 6 + i)], textCols: [5], totalRow: true });
+        const blank = head.map(() => "");
+        for (let i = 0; i < SPARE; i++) rows.push(blank.slice());
+        const sum = i => mn(rows.reduce((t, x) => t + (Number(x[i]) || 0), 0));
+        const totals = ["Total", sum(1), sum(2), "", "", "", "", ...usedActs.map((_, i) => sum(7 + i)), "", "", ""];
+        writeTable(ws, top, null, head, rows.concat([totals]),
+          { numCols: [1, 2, 3, 5, ...usedActs.map((_, i) => 7 + i)], textCols: [0, 4], totalRow: true });
 
-        const n = rows.length;
-        if (n) {
-          ws.getRangeByIndexes(top + 1, 4, n, 1).format.fill.color = INPUT;
-          ws.getRangeByIndexes(top + 1, 5, n, 1).format.fill.color = INPUT;
-          ws.getRangeByIndexes(top + 1, 5, n, 1).format.wrapText = true;
-          const last = top + 2 + n - 1;
-          ws.getRangeByIndexes(top + 1 + n, 4, 1, 1).formulas = [['=IF(COUNT(E' + (top + 2) + ':E' + last + ')=0,"",SUM(E' + (top + 2) + ':E' + last + '))']];
-        }
-        await fitColumns(ctx, ws, top, head.length, { 0: 70, 5: 220, d: 75 }, { 0: 110, 5: 320, d: 150 });
+        const n = rows.length, first = top + 2, last = top + 1 + n;   // 1-based Excel rows of the data
+        ws.getRangeByIndexes(top + 1, 0, n, 1).numberFormat = rows.map(() => ["@"]);           // File IDs as typed
+        ws.getRangeByIndexes(top + 1, 3, n, 2).format.fill.color = INPUT;                       // Adjusted minutes, Notes
+        ws.getRangeByIndexes(top + 1 + n - SPARE, 0, SPARE, 1).format.fill.color = INPUT;      // File ID in spare rows
+        ws.getRangeByIndexes(top + 1, 4, n, 1).format.wrapText = true;
+        ws.getRangeByIndexes(top + 1, 5, n, 1).formulas = rows.map((_, i) => {
+          const r1 = first + i;
+          return ['=IF(AND(B' + r1 + '="",D' + r1 + '=""),"",IF(D' + r1 + '="",B' + r1 + ',D' + r1 + '))'];
+        });
+        ws.getRangeByIndexes(top + 1, 6, n, 1).formulas = rows.map((_, i) => {
+          const r1 = first + i;
+          return ['=IF(F' + r1 + '="","",ROUND(F' + r1 + '/' + block + ',0)*' + block + ')'];
+        });
+        ws.getRangeByIndexes(top + 1, 5, n, 2).numberFormat = rows.map(() => ["0.0", "0"]);
+        ws.getRangeByIndexes(top + 1, 5, n, 1).format.font.bold = true;
+        ws.getRangeByIndexes(top + 1 + n, 3, 1, 1).formulas = [['=IF(COUNT(D' + first + ':D' + last + ')=0,"",SUM(D' + first + ':D' + last + '))']];
+        ws.getRangeByIndexes(top + 1 + n, 5, 1, 2).formulas = [['=SUM(F' + first + ':F' + last + ')', '=SUM(G' + first + ':G' + last + ')']];
+        ws.getRangeByIndexes(top + 1 + n, 5, 1, 2).numberFormat = [["0.0", "0"]];
+        await fitColumns(ctx, ws, top, head.length, { 0: 70, 4: 220, d: 75 }, { 0: 110, 4: 320, d: 150 });
         ws.freezePanes.freezeAt(ws.getRange("A1:A" + (top + 1)));
         await ctx.sync();
       });
     }
-    const caseTabs = Object.keys(cases).length;
+    const caseTabs = trackerSheets.length;
     $("repOut").innerHTML = "<p class='ok'>Report ready. See <b>TT_Report</b>" +
       (caseTabs ? " and the <b>TT_Cases</b> tab" + (caseTabs > 1 ? "s" : "") + " for time per case." : ".") +
-      "</p><p class='muted'>Confirmed minutes and notes you type on the case tabs are kept each time you rebuild.</p>";
+      "</p><p class='muted'>If the tool missed time on a case, enter it in Adjusted minutes on the case tab. It is kept each time you rebuild.</p>";
   }
 
   // ---------- clear all tracked data (for testing) ----------
