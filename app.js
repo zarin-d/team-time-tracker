@@ -220,7 +220,7 @@
     $("saved").textContent = ls ? new Date(ls).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "not yet";
     $("pending").textContent = buffer.log.length + buffer.items.length;
     $("err").textContent = lastError ? "Problem: " + lastError : "";
-    $("diag").textContent = "Clicks seen " + diag.events + (diag.timeouts ? " · delays " + diag.timeouts : "") + " · version 21";
+    $("diag").textContent = "Clicks seen " + diag.events + (diag.timeouts ? " · delays " + diag.timeouts : "") + " · version 22";
   }
 
 
@@ -331,6 +331,7 @@
   //  - headings: white on dark blue, centred (first column left)
   //  - text columns (first column + opts.textCols) left-aligned; numbers, hours, dates, % centred
   //  - thin light-grey borders on every cell, subtle banding, bold total row
+  let fitLater = [];
   function writeTable(ws, r, title, head, rows, opts) {
     opts = opts || {};
     const w = head.length, text = new Set([0, ...(opts.textCols || [])]);
@@ -361,6 +362,7 @@
       body.format.font.set({ name: FONT, size: 11, color: INK });
       body.format.verticalAlignment = "Center";
       body.format.wrapText = true;
+      fitLater.push(body);
       (opts.numCols || []).forEach(c => { ws.getRangeByIndexes(r, c, n, 1).numberFormat = fixed.map(() => [opts.numFormat || "0.0"]); });
       (opts.pctCols || []).forEach(c => { ws.getRangeByIndexes(r, c, n, 1).numberFormat = fixed.map(() => ["0%"]); });
       for (let c = 0; c < w; c++) {
@@ -420,6 +422,11 @@
   }
 
   // consistent widths: first column sized to its longest label, every other column the same width
+  // after the widths are set: let Excel size each table row to its content again
+  function fitRows() {
+    fitLater.forEach(rg => rg.format.autofitRows());
+    fitLater = [];
+  }
   function setWidths(ws, count, firstLabels, other, wide) {
     const longest = Math.max(12, ...firstLabels.map(x => String(x || "").length));
     ws.getRange("A:A").format.columnWidth = Math.min(330, Math.max(170, longest * 6.6 + 16));
@@ -590,6 +597,7 @@
       await ctx.sync();
       if (!old.isNullObject) { old.delete(); await ctx.sync(); }
       const ws = ctx.workbook.worksheets.add("TT_Report");
+      fitLater = [];
       sheetTitle(ws, "Time Report", "Period: " + periodText + "   ·   Created " + stamp);
       let r = 3;
 
@@ -702,6 +710,8 @@
       const firstCol = ["Outside the tracker (estimated)", ...actLabels, ...A.summary.map(x => L(x.label))];
       setWidths(ws, Math.max(pc + 6, 7), firstCol, 130);
       ws.getRange("A1:A2").format.wrapText = false;
+      await ctx.sync();
+      fitRows();
       ws.activate();
       await ctx.sync();
     });
@@ -717,6 +727,7 @@
         await ctx.sync();
         if (!old.isNullObject) { old.delete(); await ctx.sync(); }
         const ws = ctx.workbook.worksheets.add(name);
+        fitLater = [];
         sheetTitle(ws, "Time per case – " + sheet,
           "All time recorded for cases on the \u201c" + sheet + "\u201d sheet   ·   Updated " + stamp);
         const help = ws.getRange("A3");
@@ -766,6 +777,8 @@
         ws.getRangeByIndexes(top + 1 + n, 5, 1, 2).numberFormat = [["0.0", "0"]];
         setWidths(ws, head.length, ["File ID", "Total"], 105, { 4: 240 });
         ws.getRange("A1:A3").format.wrapText = false;
+        await ctx.sync();
+        fitRows();
         ws.freezePanes.freezeAt(ws.getRange("A1:A" + (top + 1)));
         await ctx.sync();
       });
