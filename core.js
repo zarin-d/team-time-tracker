@@ -189,7 +189,16 @@
       return { col, row, single, sheet, ctx };
     }
 
+    // ---- Pause (meetings, breaks) ----
+    pause(now) {
+      if (this.seg) this.close(now);
+      this.away = null;
+      this.paused = true;
+    }
+    resume() { this.paused = false; this.autoResumed = false; }
+
     async selection(ev, now) {
+      if (this.paused) return;            // looking around while paused is not counted
       this.checkIdle(now);
       const r = await this.moveTo(ev.worksheetId, ev.address, now);
       if (r && this.seg) this.settle(this.seg.curGroup);
@@ -199,6 +208,7 @@
       if (ev.source && ev.source !== "Local") return;   // a co-author's edit, not ours
       // the tool saving its own records (TT_ sheets) is not the person working
       if (this.ignored(await this.io.sheetName(ev.worksheetId))) return;
+      if (this.paused) { this.paused = false; this.autoResumed = true; }   // editing means they're back
       this.checkIdle(now);
       const r = await this.moveTo(ev.worksheetId, ev.address, now);
       if (!r || r.row < this.cfg.dataStartRow) return;
@@ -299,7 +309,29 @@
     return R;
   }
 
-  const api = { colToNum, parseSpec, buildLookup, parseAddress, isBlank, entryCount, toSerial, serialToLabel, Tracker, buildReport };
+  // ---------- time per case, grouped by the sheet the case sits on (all dates) ----------
+  function buildCases(logRows) {
+    const C = {};
+    for (const r of logRows) {
+      const d = Math.floor(Number(r[0]));
+      const sheet = String(r[5] || ""), file = String(r[6] || "").trim();
+      if (!isFinite(d) || !sheet || !file) continue;
+      let act = String(r[8]);
+      if (act === "Navigating / headings" || act === "Other tracker work") act = "Other";
+      const mins = Number(r[4]) || 0;
+      const c = ((C[sheet] = C[sheet] || {})[file] = C[sheet][file] ||
+        { mins: 0, outside: 0, acts: {}, people: new Set(), first: d, last: d });
+      c.mins += mins;
+      if (String(r[9]) === "Outside tracker") c.outside += mins;
+      c.acts[act] = (c.acts[act] || 0) + mins;
+      c.people.add(String(r[1]));
+      c.first = Math.min(c.first, d);
+      c.last = Math.max(c.last, d);
+    }
+    return C;
+  }
+
+  const api = { buildCases, colToNum, parseSpec, buildLookup, parseAddress, isBlank, entryCount, toSerial, serialToLabel, Tracker, buildReport };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.PTT = api;
 })(typeof window !== "undefined" ? window : this);

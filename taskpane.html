@@ -6,72 +6,113 @@
 <title>Team Time Tracker</title>
 <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
 <style>
-  :root { --ink:#1f2328; --muted:#5b6470; --line:#e3e6ea; --accent:#0f6cbd; --bg:#ffffff; --soft:#f5f7f9; }
+  :root { --ink:#1b1f24; --muted:#5f6b7a; --line:#e2e6eb; --accent:#0f6cbd; --accent-dark:#0c5aa0;
+          --bg:#ffffff; --soft:#f6f8fa; --green:#1f8a4c; --amber:#b86e00; --amber-bg:#fff6e5; --red:#b42318; }
   * { box-sizing: border-box; }
-  body { margin:0; padding:14px; font:13px/1.45 "Segoe UI", system-ui, sans-serif; color:var(--ink); background:var(--bg); }
-  h2 { font-size:16px; margin:0 0 8px; }
-  h3 { font-size:14px; margin:12px 0 6px; }
-  h4 { font-size:12px; margin:14px 0 4px; color:var(--muted); text-transform:uppercase; letter-spacing:.03em; }
+  body { margin:0; font:13px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif; color:var(--ink); background:var(--bg); }
+  .wrap { padding:14px 16px 20px; }
+  header { display:flex; align-items:center; justify-content:space-between; padding:12px 16px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:15px; font-weight:600; margin:0; }
+  .chip { font-size:12px; color:var(--muted); background:var(--soft); border:1px solid var(--line); border-radius:999px; padding:2px 10px; }
+  .chip a { margin-left:6px; }
+  h3 { font-size:15px; margin:14px 0 4px; }
+  h4 { font-size:11px; margin:16px 0 6px; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; font-weight:600; }
   p { margin:6px 0; }
   .muted { color:var(--muted); font-size:12px; }
-  input, select { width:100%; padding:7px 8px; border:1px solid var(--line); border-radius:6px; font:inherit; }
-  button { padding:7px 12px; border:1px solid var(--accent); background:var(--accent); color:#fff; border-radius:6px; font:inherit; cursor:pointer; }
+  .small { font-size:11px; color:var(--muted); }
+  input, select { width:100%; padding:8px 10px; border:1px solid #c9d0d8; border-radius:6px; font:inherit; background:#fff; }
+  input:focus, select:focus { outline:2px solid var(--accent); outline-offset:-1px; border-color:var(--accent); }
+  button { padding:8px 14px; border:1px solid var(--accent); background:var(--accent); color:#fff; border-radius:6px; font:inherit; font-weight:600; cursor:pointer; }
+  button:hover { background:var(--accent-dark); }
   button.ghost { background:#fff; color:var(--accent); }
-  .row { display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; }
-  .card { background:var(--soft); border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin:10px 0; }
-  .big { font-size:18px; font-weight:600; }
-  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:#aab2bb; margin-right:6px; }
-  .dot.on { background:#2e9d4b; }
-  .tabs { display:flex; gap:4px; border-bottom:1px solid var(--line); margin:8px 0 6px; }
-  .tab { background:none; border:none; color:var(--muted); padding:6px 10px; border-bottom:2px solid transparent; border-radius:0; }
+  button.ghost:hover { background:#eef5fc; }
+  button.wide { width:100%; padding:10px 14px; }
+  button.pause { background:#fff; color:var(--amber); border-color:#e3b25a; }
+  button.pause:hover { background:var(--amber-bg); }
+  button.resume { background:var(--green); border-color:var(--green); color:#fff; }
+  .row { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; align-items:center; }
+  .card { background:var(--soft); border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin:12px 0; }
+  .status { border-left:4px solid #aab2bb; }
+  .status.on { border-left-color:var(--green); }
+  .status.paused { border-left-color:var(--amber); background:var(--amber-bg); }
+  .label { font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); font-weight:600; }
+  .big { font-size:20px; font-weight:600; margin-top:2px; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:#aab2bb; margin-right:6px; vertical-align:1px; }
+  .dot.on { background:var(--green); }
+  .dot.paused { background:var(--amber); }
+  .tabs { display:flex; gap:2px; border-bottom:1px solid var(--line); padding:0 12px; }
+  .tab { background:none; border:none; color:var(--muted); padding:9px 10px; border-bottom:2px solid transparent; border-radius:0; font-weight:600; }
+  .tab:hover { background:none; color:var(--ink); }
   .tab.sel { color:var(--accent); border-bottom-color:var(--accent); }
-  table { width:100%; border-collapse:collapse; font-size:12px; }
-  th, td { text-align:left; padding:4px 6px; border-bottom:1px solid var(--line); }
-  th { color:var(--muted); font-weight:600; }
-  .err { color:#b42318; font-size:12px; }
-  a { color:var(--accent); }
+  .meta { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:8px; }
+  table { width:100%; border-collapse:collapse; font-size:12px; margin-top:4px; }
+  th, td { text-align:left; padding:6px 6px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.03em; }
+  td:not(:first-child), th:not(:first-child) { text-align:right; }
+  .err { color:var(--red); font-size:12px; }
+  .ok { color:var(--green); font-weight:600; }
+  .note { font-size:12px; color:var(--amber); margin-top:6px; }
+  a { color:var(--accent); text-decoration:none; }
+  a:hover { text-decoration:underline; }
+  .divider { border-top:1px solid var(--line); margin:18px 0 10px; }
   #labelRows label { display:block; margin-top:8px; }
 </style>
 </head>
 <body>
 
 <div id="setup" hidden>
-  <h2>Team Time Tracker</h2>
-  <p>Enter your name once. It's saved on this computer.</p>
-  <input id="nameIn" placeholder="Your name, e.g. Zarin K">
-  <div class="row"><button id="startBtn">Start tracking</button></div>
-  <div class="card muted">
-    <b>What is recorded:</b> your name, the time, the sheet, the File ID (column A) of the row you're on,
-    and which group of columns you're working in.<br>
-    <b>Never recorded:</b> names, personal details or any other cell contents.
+  <header><h1>Time Tracker</h1></header>
+  <div class="wrap">
+    <h3>Welcome</h3>
+    <p class="muted">Enter your initials once. They are saved on this computer and shown in the reports.</p>
+    <input id="nameIn" placeholder="Your initials, e.g. ZD" autocomplete="off">
+    <div class="row"><button id="startBtn" class="wide">Start tracking</button></div>
+    <div class="card muted">
+      <b>What is recorded:</b> your initials, the time, the sheet, the File ID (column A) of the case you are on,
+      and which group of columns you are working in.<br><br>
+      <b>Never recorded:</b> names, health details or any other cell contents.
+    </div>
   </div>
 </div>
 
 <div id="main" hidden>
+  <header>
+    <h1>Time Tracker</h1>
+    <span class="chip"><b id="who"></b><a href="#" id="changeName">change</a></span>
+  </header>
   <div class="tabs">
     <button class="tab sel" id="tabTrack">Tracking</button>
     <button class="tab" id="tabReport">Report</button>
   </div>
 
+  <div class="wrap">
   <div id="viewTrack">
-    <div class="card">
-      <div class="muted"><span id="dot" class="dot"></span>Working on</div>
+    <div class="card status" id="statusCard">
+      <div class="label"><span id="dot" class="dot"></span><span id="stateLabel">Working on</span></div>
       <div class="big" id="now">–</div>
       <div class="muted" id="nowSub"></div>
     </div>
+    <button id="pauseBtn" class="wide pause">Pause (meeting or break)</button>
+    <p class="note" id="note"></p>
+
     <div class="card">
-      <div class="muted">Your tracked time today</div>
+      <div class="label">Tracked on this computer today</div>
       <div class="big" id="today">0m</div>
     </div>
-    <p class="muted">Tracking as <b id="who"></b> · <a href="#" id="changeName">change</a></p>
-    <p class="muted">Last saved: <span id="saved">not yet</span> · waiting to save: <span id="pending">0</span></p>
-    <div class="row"><button class="ghost" id="saveBtn">Save now</button> <span class="muted" id="saveMsg"></span></div>
-    <p class="muted">You can close this panel. Tracking keeps running in the background whenever this workbook is open, and pauses on its own when you stop working.</p>
+
+    <div class="meta">
+      <span class="muted">Last saved <span id="saved">not yet</span> · waiting <span id="pending">0</span></span>
+      <a href="#" id="saveBtn">Save now</a>
+    </div>
+    <p class="muted" id="saveMsg"></p>
+    <div class="divider"></div>
+    <p class="small">You can close this panel. Tracking keeps running in the background while the workbook is open, and stops on its own after 5 minutes without activity. Use Pause for meetings.</p>
     <p class="err" id="err"></p>
-    <p class="muted" id="diag" style="font-size:11px"></p>
+    <p class="small" id="diag"></p>
   </div>
 
   <div id="viewReport" hidden>
+    <h4>Period</h4>
     <select id="period">
       <option value="today">Today</option>
       <option value="week" selected>This week</option>
@@ -82,21 +123,26 @@
     </select>
     <div class="row">
       <button id="repBtn">Show summary</button>
-      <button class="ghost" id="sheetBtn">Full report to a sheet</button>
+      <button class="ghost" id="sheetBtn">Create full report</button>
     </div>
+    <p class="small">The full report creates a summary tab plus one tab per tracker sheet with time per case.</p>
     <div id="repOut"></div>
-    <p class="muted" style="margin-top:20px"><a href="#" id="labelsLink">Rename activities</a> (saved in this workbook only)</p>
+
+    <div class="divider"></div>
+    <p class="muted"><a href="#" id="labelsLink">Rename activities</a> (saved in this workbook only)</p>
     <div id="labels" hidden>
       <div id="labelRows"></div>
       <div class="row"><button class="ghost" id="saveLabels">Save names</button> <span class="muted" id="labelMsg"></span></div>
     </div>
-    <p class="muted" style="margin-top:24px">Testing only:</p>
+    <div class="divider"></div>
+    <p class="small">Testing only</p>
     <button class="ghost" id="clearBtn">Delete all tracked data</button>
+  </div>
   </div>
 </div>
 
-<script src="config.js?v=14"></script>
-<script src="core.js?v=14"></script>
-<script src="app.js?v=14"></script>
+<script src="config.js?v=15"></script>
+<script src="core.js?v=15"></script>
+<script src="app.js?v=15"></script>
 </body>
 </html>

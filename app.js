@@ -137,6 +137,7 @@
     $("main").hidden = false;
     $("who").textContent = user;
     tracker = new PTT.Tracker(cfg, { sheetName, readKey }, user);
+    if (store.get("ptt_paused", false)) tracker.paused = true;
 
     await Excel.run(async ctx => {
       const ws = ctx.workbook.worksheets;
@@ -189,17 +190,29 @@
   }
   function render() {
     if (!tracker) return;
-    const s = tracker.seg;
-    if (s) {
-      const label = s.fileId ? "File " + s.fileId : (s.key.endsWith("|nav") ? "Headings / scrolling" : s.sheet);
-      $("now").textContent = label;
-      $("nowSub").textContent = (s.curGroup || "") + " · " + fmtMins((Date.now() - s.start) / 60000);
-      $("dot").className = "dot on";
+    const s = tracker.seg, card = $("statusCard"), btn = $("pauseBtn");
+    if (tracker.paused) {
+      card.className = "card status paused"; $("dot").className = "dot paused";
+      $("stateLabel").textContent = "Paused";
+      $("now").textContent = "Not counting";
+      $("nowSub").textContent = "Click Resume when you are back. Editing a cell also resumes.";
+      btn.textContent = "Resume tracking"; btn.className = "wide resume";
     } else {
-      $("now").textContent = "Paused";
-      $("nowSub").textContent = "Starts again when you click in the tracker";
-      $("dot").className = "dot";
+      btn.textContent = "Pause (meeting or break)"; btn.className = "wide pause";
+      if (s) {
+        card.className = "card status on"; $("dot").className = "dot on";
+        $("stateLabel").textContent = "Working on";
+        $("now").textContent = s.fileId ? "File " + s.fileId : (s.key.endsWith("|nav") ? "Headings" : s.sheet);
+        $("nowSub").textContent = L(s.curGroup || "") + " · " + fmtMins((Date.now() - s.start) / 60000);
+      } else {
+        card.className = "card status"; $("dot").className = "dot";
+        $("stateLabel").textContent = "Ready";
+        $("now").textContent = "Not on a case";
+        $("nowSub").textContent = "Starts as soon as you click a case";
+      }
     }
+    $("note").textContent = tracker.autoResumed ? "Tracking resumed because you edited a cell." : "";
+    if (!tracker.paused && store.get("ptt_paused", false)) store.set("ptt_paused", false);
     const today = Math.floor(PTT.toSerial(Date.now()));
     const t = store.get("ptt_today", { d: today, m: 0 });
     $("today").textContent = fmtMins(t.d === today ? t.m : 0);
@@ -207,10 +220,9 @@
     $("saved").textContent = ls ? new Date(ls).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "not yet";
     $("pending").textContent = buffer.log.length + buffer.items.length;
     $("err").textContent = lastError ? "Problem: " + lastError : "";
-    $("diag").textContent = "Clicks seen: " + diag.events +
-      (diag.lastEvent ? " (last " + new Date(diag.lastEvent).toLocaleTimeString() + ")" : "") +
-      (diag.timeouts ? " · delays: " + diag.timeouts : "") + " · version 14";
+    $("diag").textContent = "Clicks seen " + diag.events + (diag.timeouts ? " · delays " + diag.timeouts : "") + " · version 15";
   }
+
 
   // ---------- report ----------
   function periodRange(kind) {
@@ -308,63 +320,192 @@
     $("repOut").innerHTML = h;
   }
 
+  // ---------- report sheets ----------
+  const NAVY = "#1F3864", HEAD = "#1F4E79", LINE = "#D9D9D9", INPUT = "#FFF2CC", GREY = "#595959";
+  const safeSheet = n => String(n).replace(/[\[\]:*?\/\\]/g, " ").slice(0, 31);
+  const colLetter = n => { let x = ""; while (n > 0) { const m = (n - 1) % 26; x = String.fromCharCode(65 + m) + x; n = Math.floor((n - 1) / 26); } return x; };
+
+  // writes a titled table; returns the next free row (0-based)
+  function writeTable(ws, r, title, head, rows, opts) {
+    opts = opts || {};
+    const w = head.length;
+    if (title) {
+      const t = ws.getRangeByIndexes(r, 0, 1, 1);
+      t.values = [[title]];
+      t.format.font.set({ bold: true, size: 12, color: NAVY });
+      r++;
+    }
+    const h = ws.getRangeByIndexes(r, 0, 1, w);
+    h.values = [head];
+    h.format.font.set({ bold: true, color: "#FFFFFF" });
+    h.format.fill.color = HEAD;
+    h.format.wrapText = true;
+    h.format.verticalAlignment = "Center";
+    h.format.rowHeight = 30;
+    const headRow = r;
+    r++;
+    if (rows.length) {
+      const fixed = rows.map(x => { const y = x.slice(0, w); while (y.length < w) y.push(""); return y; });
+      const body = ws.getRangeByIndexes(r, 0, fixed.length, w);
+      body.values = fixed;
+      const b = body.format.borders.getItem("InsideHorizontal"); b.color = LINE; b.style = "Continuous";
+      const e = body.format.borders.getItem("EdgeBottom"); e.color = LINE; e.style = "Continuous";
+      (opts.numCols || []).forEach(c => { ws.getRangeByIndexes(r, c, fixed.length, 1).numberFormat = fixed.map(() => [opts.numFormat || "0.0"]); });
+      (opts.pctCols || []).forEach(c => { ws.getRangeByIndexes(r, c, fixed.length, 1).numberFormat = fixed.map(() => ["0%"]); });
+      for (let c = 1; c < w; c++) ws.getRangeByIndexes(headRow, c, fixed.length + 1, 1).format.horizontalAlignment = "Right";
+      if (opts.totalRow) {
+        const t = ws.getRangeByIndexes(r + fixed.length - 1, 0, 1, w);
+        t.format.font.bold = true;
+        const top = t.format.borders.getItem("EdgeTop"); top.color = HEAD; top.style = "Continuous";
+      }
+      r += fixed.length;
+    } else {
+      ws.getRangeByIndexes(r, 0, 1, 1).values = [["Nothing recorded yet"]];
+      ws.getRangeByIndexes(r, 0, 1, 1).format.font.set({ italic: true, color: GREY });
+      r++;
+    }
+    if (opts.note) {
+      const n = ws.getRangeByIndexes(r, 0, 1, 1);
+      n.values = [[opts.note]];
+      n.format.font.set({ italic: true, size: 9, color: GREY });
+      r++;
+    }
+    return r + 1;
+  }
+
+  function sheetTitle(ws, title, subtitle) {
+    const t = ws.getRange("A1"); t.values = [[title]]; t.format.font.set({ bold: true, size: 16, color: NAVY });
+    const s = ws.getRange("A2"); s.values = [[subtitle]]; s.format.font.set({ size: 10, color: GREY });
+    ws.showGridlines = false;
+  }
+
   async function writeReportSheet() {
-    $("repOut").innerHTML = "Writing report sheet…";
+    $("repOut").innerHTML = "<p class='muted'>Building the report…</p>";
     const R = await getReport();
+    const { logs } = await readAll();
+    const cases = PTT.buildCases(logs);
     const periodText = $("period").options[$("period").selectedIndex].text;
     const people = Object.keys(R.byEmployee).sort();
-    const blocks = [];
-    const block = (title, head, rows, note) => blocks.push({ title, head, rows, note });
+    const stamp = new Date().toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+    const actNames = cfg.activities.map(a => a.name).concat(["Other"]);
 
-    block("Total time", ["", "Minutes", "Hours"], [
-      ["Total", mn(R.totalMins), hm(R.totalMins)],
-      ["  of which in the tracker", mn(R.totalMins - R.outsideMins), hm(R.totalMins - R.outsideMins)],
-      ["  of which outside the tracker (estimated)", mn(R.outsideMins), hm(R.outsideMins)]],
-      "Outside time = time away from the tracker before returning to the same File ID (max " + cfg.maxAwayMinutes + " min).");
-    const actRows = sortDesc(R.byActivity).map(([a, v]) =>
-      [L(a), ...people.map(p => mn((R.byEmpAct[p] || {})[a])), mn(v), pct(v, R.totalMins)]);
-    actRows.push(["Total", ...people.map(p => mn(R.byEmployee[p])), mn(R.totalMins), "100%"]);
-    block("Time by activity (minutes)", ["Activity", ...people, "Total", "% of time"], actRows);
-    block("Work done", ["Work", "Number done", "Minutes spent", "Average minutes each"],
-      R.summary.map(x => [L(x.label), x.count, mn(x.mins), x.avg === null ? "" : mn(x.avg)]),
-      "Average minutes each = minutes spent ÷ number done.");
-    block("Daily timesheet (minutes)", ["Date", "Person", "Activity", "Minutes"],
-      Object.entries(R.daily).sort().map(([k, m]) => { const [d, e, a] = k.split("|"); return [PTT.serialToLabel(+d), e, L(a), mn(m)]; }));
-    block("Time by File ID (minutes)", ["File ID", "Minutes", "Main activity"],
-      Object.entries(R.byFile).sort((a, b) => b[1].mins - a[1].mins).map(([f, v]) => [f, mn(v.mins), L(sortDesc(v.acts)[0][0])]));
-
+    // ---- 1. Summary sheet ----
     await Excel.run(async ctx => {
       const old = ctx.workbook.worksheets.getItemOrNullObject("TT_Report");
       await ctx.sync();
       if (!old.isNullObject) { old.delete(); await ctx.sync(); }
       const ws = ctx.workbook.worksheets.add("TT_Report");
-      let r = 0;
-      ws.getRangeByIndexes(r, 0, 1, 1).values = [["Time report - " + periodText + " (created " + new Date().toLocaleString() + ")"]];
-      ws.getRangeByIndexes(r, 0, 1, 1).format.font.bold = true;
-      r += 2;
-      for (const b of blocks) {
-        ws.getRangeByIndexes(r, 0, 1, 1).values = [[b.title]];
-        ws.getRangeByIndexes(r, 0, 1, 1).format.font.bold = true;
-        r++;
-        const w = b.head.length;
-        const hr = ws.getRangeByIndexes(r, 0, 1, w);
-        hr.values = [b.head];
-        hr.format.font.bold = true;
-        hr.format.fill.color = "#E7F1FB";
-        r++;
-        if (b.rows.length) {
-          const fixed = b.rows.map(row => { const x = row.slice(0, w); while (x.length < w) x.push(""); return x; });
-          ws.getRangeByIndexes(r, 0, fixed.length, w).values = fixed;
-          r += fixed.length;
-        }
-        if (b.note) { ws.getRangeByIndexes(r, 0, 1, 1).values = [[b.note]]; ws.getRangeByIndexes(r, 0, 1, 1).format.font.italic = true; r++; }
-        r += 2;
-      }
-      ws.getRange("A:Z").format.autofitColumns();
+      sheetTitle(ws, "Time Report", "Period: " + periodText + "   ·   Created " + stamp);
+      let r = 3;
+      r = writeTable(ws, r, "Total time", ["", "Minutes", "Hours"], [
+        ["Total time", mn(R.totalMins), hm(R.totalMins)],
+        ["In the tracker", mn(R.totalMins - R.outsideMins), hm(R.totalMins - R.outsideMins)],
+        ["Outside the tracker (estimated)", mn(R.outsideMins), hm(R.outsideMins)]
+      ], { numCols: [1], note: "Outside time is time away from the tracker before returning to the same case within " + cfg.maxAwayMinutes + " minutes." });
+
+      const actRows = sortDesc(R.byActivity).filter(([, v]) => v > 0).map(([a, v]) =>
+        [L(a), ...people.map(p => mn((R.byEmpAct[p] || {})[a])), mn(v), R.totalMins ? v / R.totalMins : 0]);
+      actRows.push(["Total", ...people.map(p => mn(R.byEmployee[p])), mn(R.totalMins), 1]);
+      const pc = people.length;
+      r = writeTable(ws, r, "Time by activity (minutes)", ["Activity", ...people, "Total", "% of time"], actRows,
+        { numCols: [...people.map((_, i) => i + 1), pc + 1], pctCols: [pc + 2], totalRow: true });
+
+      r = writeTable(ws, r, "Work done", ["Work", "Number done", "Minutes spent", "Average minutes each"],
+        R.summary.map(x => [L(x.label), x.count, mn(x.mins), x.avg === null ? "" : mn(x.avg)]),
+        { numCols: [2, 3], note: "Average minutes each = minutes spent ÷ number done." });
+
+      r = writeTable(ws, r, "Daily timesheet (minutes)", ["Date", "Person", "Activity", "Minutes"],
+        Object.entries(R.daily).sort().map(([k, m]) => { const [d, e, a] = k.split("|"); return [PTT.serialToLabel(+d), e, L(a), mn(m)]; }),
+        { numCols: [3] });
+
+      const n = ws.getRangeByIndexes(r, 0, 1, 1);
+      n.values = [["Time per case is on the TT_Cases tabs, one for each sheet of the tracker."]];
+      n.format.font.set({ italic: true, color: GREY });
+
+      ws.getRange("A:A").format.columnWidth = 260;
+      ws.getRange("B:H").format.columnWidth = 95;
       ws.activate();
       await ctx.sync();
     });
-    $("repOut").innerHTML = "<p>Done — see the <b>TT_Report</b> sheet. You can delete it any time; it's rebuilt each time.</p>";
+
+    // ---- 2. One case sheet per tracker sheet (all dates), keeping confirmed minutes and notes ----
+    for (const sheet of Object.keys(cases).sort()) {
+      const name = safeSheet("TT_Cases " + sheet);
+      await Excel.run(async ctx => {
+        const keep = {};
+        const old = ctx.workbook.worksheets.getItemOrNullObject(name);
+        await ctx.sync();
+        if (!old.isNullObject) {
+          const u = old.getUsedRangeOrNullObject(true);
+          u.load("values");
+          await ctx.sync();
+          if (!u.isNullObject) {
+            const vals = u.values;
+            const hi = vals.findIndex(row => String(row[0]).trim() === "File ID");
+            if (hi >= 0) {
+              const ci = vals[hi].indexOf("Confirmed minutes"), ni = vals[hi].indexOf("Notes");
+              for (let i = hi + 1; i < vals.length; i++) {
+                const f = String(vals[i][0]).trim();
+                if (!f || f === "Total") continue;
+                const c = ci >= 0 ? vals[i][ci] : "", no = ni >= 0 ? vals[i][ni] : "";
+                if (c !== "" || no !== "") keep[f] = { c, no };
+              }
+            }
+          }
+          old.delete();
+          await ctx.sync();
+        }
+        const ws = ctx.workbook.worksheets.add(name);
+        sheetTitle(ws, "Time per case – " + sheet,
+          "All time recorded for cases on the “" + sheet + "” sheet   ·   Updated " + stamp +
+          "   ·   Yellow columns are for you: anything typed there is kept when the report is rebuilt.");
+
+        const files = Object.keys(cases[sheet]);
+        Object.keys(keep).forEach(f => { if (!cases[sheet][f]) files.push(f); });
+        files.sort((a, b) => (Number(a) || 0) - (Number(b) || 0) || a.localeCompare(b));
+        const usedActs = actNames.filter(a => files.some(f => cases[sheet][f] && cases[sheet][f].acts[a]));
+        const block = cfg.billingBlockMinutes || 15;
+        const head = ["File ID", "Estimated minutes", "Outside tracker (est.)", "Rounded to " + block + " min",
+                      "Confirmed minutes", "Difference", "Notes", ...usedActs.map(L), "People", "First worked", "Last worked"];
+        const top = 3;   // 0-based header row
+        const rows = files.map(f => {
+          const c = cases[sheet][f] || { mins: 0, outside: 0, acts: {}, people: new Set(), first: 0, last: 0 };
+          const k = keep[f] || { c: "", no: "" };
+          return [f, mn(c.mins), mn(c.outside), Math.round(c.mins / block) * block, k.c, "", k.no,
+                  ...usedActs.map(a => c.acts[a] ? mn(c.acts[a]) : ""), [...c.people].join(", "),
+                  c.first ? PTT.serialToLabel(c.first) : "", c.last ? PTT.serialToLabel(c.last) : ""];
+        });
+        const totals = ["Total", mn(rows.reduce((t, x) => t + (x[1] || 0), 0)), mn(rows.reduce((t, x) => t + (x[2] || 0), 0)),
+                        rows.reduce((t, x) => t + (x[3] || 0), 0), "", "", "", ...usedActs.map((a, i) => mn(rows.reduce((t, x) => t + (Number(x[7 + i]) || 0), 0))), "", "", ""];
+        writeTable(ws, top, null, head, rows.concat([totals]), { numCols: [1, 2, ...usedActs.map((_, i) => 7 + i)], totalRow: true });
+
+        const n = rows.length;
+        if (n) {
+          // Difference = confirmed - estimated (blank until confirmed)
+          ws.getRangeByIndexes(top + 1, 5, n, 1).formulas = rows.map((_, i) => {
+            const rr = top + 2 + i;
+            return ['=IF(E' + rr + '="","",E' + rr + '-B' + rr + ')'];
+          });
+          ws.getRangeByIndexes(top + 1, 5, n, 1).numberFormat = rows.map(() => ["0.0"]);
+          ws.getRangeByIndexes(top + 1, 4, n, 1).format.fill.color = INPUT;
+          ws.getRangeByIndexes(top + 1, 6, n, 1).format.fill.color = INPUT;
+          ws.getRangeByIndexes(top + 1, 6, n, 1).format.horizontalAlignment = "Left";
+          ws.getRangeByIndexes(top + 1, 0, n + 1, 1).format.horizontalAlignment = "Left";
+          const last = top + 2 + n - 1;
+          ws.getRangeByIndexes(top + 1 + n, 4, 1, 1).formulas = [['=IF(COUNT(E' + (top + 2) + ':E' + last + ')=0,"",SUM(E' + (top + 2) + ':E' + last + '))']];
+        }
+        ws.getRange("A:A").format.columnWidth = 80;
+        ws.getRangeByIndexes(0, 1, 1, 6).format.columnWidth = 90;
+        ws.getRangeByIndexes(0, 6, 1, 1).format.columnWidth = 200;
+        ws.getRangeByIndexes(0, 7, 1, usedActs.length + 3).format.columnWidth = 95;
+        ws.freezePanes.freezeAt(ws.getRange("A1:A" + (top + 1)));
+        await ctx.sync();
+      });
+    }
+    const caseTabs = Object.keys(cases).length;
+    $("repOut").innerHTML = "<p class='ok'>Report ready. See <b>TT_Report</b>" +
+      (caseTabs ? " and the <b>TT_Cases</b> tab" + (caseTabs > 1 ? "s" : "") + " for time per case." : ".") +
+      "</p><p class='muted'>Confirmed minutes and notes you type on the case tabs are kept each time you rebuild.</p>";
   }
 
   // ---------- clear all tracked data (for testing) ----------
@@ -419,7 +560,14 @@
       store.set("ptt_user", user);
       start().catch(e => { lastError = e.message; render(); });
     };
-    $("saveBtn").onclick = () => {
+    $("pauseBtn").onclick = () => enqueue(async () => {
+      if (!tracker) return;
+      if (tracker.paused) { tracker.resume(); store.set("ptt_paused", false); }
+      else { tracker.pause(Date.now()); store.set("ptt_paused", true); collect(); await save(true); }
+      render();
+    });
+    $("saveBtn").onclick = e => {
+      if (e) e.preventDefault();
       $("saveMsg").textContent = "Saving…";
       enqueue(async () => {
         if (tracker) tracker.checkpoint(Date.now());
