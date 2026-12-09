@@ -331,7 +331,47 @@
     return C;
   }
 
-  const api = { buildCases, colToNum, parseSpec, buildLookup, parseAddress, isBlank, entryCount, toSerial, serialToLabel, Tracker, buildReport };
+  // ---------- staff adjustments typed in the daily timesheet ----------
+  // R = buildReport(...) for the period; adjs = [{d, p, a, adj, note}] already filtered to the period.
+  // An adjusted figure replaces the tool's minutes for that day / person / activity.
+  function applyAdjustments(R, adjs, cfg) {
+    const isNum = v => v !== "" && v !== null && v !== undefined && !isNaN(Number(v));
+    const rows = {};
+    for (const [k, m] of Object.entries(R.daily)) {
+      const [d, p, a] = k.split("|");
+      rows[k] = { d: Number(d), p, a, tool: m, adj: "", note: "" };
+    }
+    for (const x of adjs) {
+      const k = x.d + "|" + x.p + "|" + x.a;
+      rows[k] = rows[k] || { d: x.d, p: x.p, a: x.a, tool: 0, adj: "", note: "" };
+      rows[k].adj = isNum(x.adj) ? Number(x.adj) : "";
+      rows[k].note = x.note ? String(x.note) : "";
+    }
+    const out = { rows: [], tool: 0, final: 0, delta: 0, nAdjusted: 0, byAct: {}, byEmpAct: {}, byEmp: {}, summary: [] };
+    Object.keys(rows).sort().forEach(k => {
+      const r = rows[k];
+      r.final = r.adj === "" ? r.tool : r.adj;
+      const delta = r.final - r.tool;
+      if (r.adj !== "") out.nAdjusted++;
+      out.rows.push(r);
+      out.tool += r.tool; out.final += r.final; out.delta += delta;
+      const b = out.byAct[r.a] = out.byAct[r.a] || { tool: 0, final: 0, delta: 0, notes: [] };
+      b.tool += r.tool; b.final += r.final; b.delta += delta;
+      if (r.note) b.notes.push(r.note);
+      (out.byEmpAct[r.p] = out.byEmpAct[r.p] || {})[r.a] = (out.byEmpAct[r.p][r.a] || 0) + r.final;
+      out.byEmp[r.p] = (out.byEmp[r.p] || 0) + r.final;
+    });
+    for (const x of (cfg.summary || [])) {
+      const acts = x.activities.map(a => out.byAct[a] || { tool: 0, final: 0, delta: 0, notes: [] });
+      const tool = acts.reduce((t, a) => t + a.tool, 0), final = acts.reduce((t, a) => t + a.final, 0);
+      const count = [].concat(x.items || []).reduce((n, i) => n + (R.items[i] || 0), 0);
+      out.summary.push({ label: x.label, count, tool, delta: final - tool, final, avg: count ? final / count : null,
+                         notes: [].concat(...acts.map(a => a.notes)) });
+    }
+    return out;
+  }
+
+  const api = { buildCases, applyAdjustments, colToNum, parseSpec, buildLookup, parseAddress, isBlank, entryCount, toSerial, serialToLabel, Tracker, buildReport };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.PTT = api;
 })(typeof window !== "undefined" ? window : this);

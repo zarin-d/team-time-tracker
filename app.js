@@ -220,7 +220,7 @@
     $("saved").textContent = ls ? new Date(ls).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "not yet";
     $("pending").textContent = buffer.log.length + buffer.items.length;
     $("err").textContent = lastError ? "Problem: " + lastError : "";
-    $("diag").textContent = "Clicks seen " + diag.events + (diag.timeouts ? " · delays " + diag.timeouts : "") + " · version 17";
+    $("diag").textContent = "Clicks seen " + diag.events + (diag.timeouts ? " · delays " + diag.timeouts : "") + " · version 18";
   }
 
 
@@ -434,6 +434,82 @@
     return out;
   }
 
+  // ---------- staff adjustments (typed in the daily timesheet, stored on a hidden tab) ----------
+  const ADJ_SHEET = "TT_Adjustments", ADJ_HDR = ["Date", "Person", "Activity", "Adjusted minutes", "Notes"];
+  const blankish = v => v === "" || v === null || v === undefined;
+  function toDay(v) {
+    if (typeof v === "number" && isFinite(v)) return Math.floor(v);
+    const t = String(v || "").trim();
+    let m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(t);
+    if (m) return Math.floor(PTT.toSerial(new Date(+m[1], +m[2] - 1, +m[3]).getTime()));
+    m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(t);
+    if (m) return Math.floor(PTT.toSerial(new Date(+m[3], +m[1] - 1, +m[2]).getTime()));
+    return null;
+  }
+  function unlabel(name) {          // the display name of an activity back to its own name
+    const lab = getLabels(), n = String(name || "").trim();
+    return Object.keys(lab).find(k => lab[k] === n) || n;
+  }
+  // rows typed in the daily timesheet of the current TT_Report (before it is rebuilt)
+  async function readDailyFromReport(ctx) {
+    const ws = ctx.workbook.worksheets.getItemOrNullObject("TT_Report");
+    await ctx.sync();
+    if (ws.isNullObject) return [];
+    const u = ws.getUsedRangeOrNullObject(true);
+    u.load("values");
+    await ctx.sync();
+    if (u.isNullObject) return [];
+    const v = u.values;
+    const hi = v.findIndex(r => String(r[0]).trim() === "Date" && String(r[1]).trim() === "Person" && String(r[2]).trim() === "Activity");
+    if (hi < 0) return [];
+    const ai = v[hi].indexOf("Adjusted minutes"), ni = v[hi].indexOf("Notes");
+    if (ai < 0) return [];
+    const out = [];
+    for (let i = hi + 1; i < v.length; i++) {
+      if (String(v[i][0]).trim() === "Total") break;
+      const d = toDay(v[i][0]), p = String(v[i][1] || "").trim(), a = unlabel(v[i][2]);
+      if (d === null || !p || !a) continue;
+      out.push({ d, p, a, adj: v[i][ai], note: ni >= 0 ? v[i][ni] : "" });
+    }
+    return out;
+  }
+  // merge what was typed into the stored adjustments, save them, and return them all
+  async function syncAdjustments() {
+    let all = [];
+    await Excel.run(async ctx => {
+      const typed = await readDailyFromReport(ctx);
+      let ws = ctx.workbook.worksheets.getItemOrNullObject(ADJ_SHEET);
+      await ctx.sync();
+      const map = new Map();
+      if (!ws.isNullObject) {
+        const u = ws.getUsedRangeOrNullObject(true);
+        u.load("values");
+        await ctx.sync();
+        if (!u.isNullObject) u.values.slice(1).forEach(r => {
+          const d = toDay(r[0]);
+          if (d !== null && r[1] && r[2]) map.set(d + "|" + r[1] + "|" + r[2], { d, p: String(r[1]), a: String(r[2]), adj: r[3], note: r[4] });
+        });
+      }
+      typed.forEach(x => {
+        const k = x.d + "|" + x.p + "|" + x.a;
+        if (blankish(x.adj) && blankish(x.note)) map.delete(k); else map.set(k, x);
+      });
+      all = [...map.values()];
+      if (ws.isNullObject) {
+        ws = ctx.workbook.worksheets.add(ADJ_SHEET);
+        ws.visibility = Excel.SheetVisibility.veryHidden;
+      } else {
+        ws.getRange().clear();
+      }
+      const rows = [ADJ_HDR, ...all.map(x => [x.d, x.p, x.a, blankish(x.adj) ? "" : x.adj, blankish(x.note) ? "" : String(x.note)])];
+      const rg = ws.getRangeByIndexes(0, 0, rows.length, ADJ_HDR.length);
+      rg.numberFormat = rows.map(() => ["0", "@", "@", "General", "@"]);
+      rg.values = rows;
+      await ctx.sync();
+    });
+    return all;
+  }
+
   async function writeReportSheet() {
     $("repOut").innerHTML = "<p class='muted'>Building the report…</p>";
     const R = await getReport();
@@ -467,6 +543,11 @@
     const actNames = cfg.activities.map(a => a.name).concat(["Other"]);
 
     // ---- 1. Summary sheet ----
+    const [pFrom, pTo] = periodRange($("period").value);
+    const adjs = (await syncAdjustments()).filter(x => x.d >= pFrom && x.d <= pTo);
+    const A = PTT.applyAdjustments(R, adjs, cfg);
+    const allPeople = [...new Set([...people, ...Object.keys(A.byEmp)])].sort();
+    const notesText = list => { const t = list.join("; "); return t.length > 250 ? t.slice(0, 247) + "…" : t; };
     await Excel.run(async ctx => {
       const old = ctx.workbook.worksheets.getItemOrNullObject("TT_Report");
       await ctx.sync();
@@ -474,38 +555,62 @@
       const ws = ctx.workbook.worksheets.add("TT_Report");
       sheetTitle(ws, "Time Report", "Period: " + periodText + "   ·   Created " + stamp);
       let r = 3;
-      r = writeTable(ws, r, "Total time", ["", "Minutes", "Hours"], [
-        ["Total time", mn(R.totalMins), hm(R.totalMins)],
-        ["In the tracker", mn(R.totalMins - R.outsideMins), hm(R.totalMins - R.outsideMins)],
-        ["Outside the tracker (estimated)", mn(R.outsideMins), hm(R.outsideMins)]
-      ], { numCols: [1], note: "Outside time is time away from the tracker before returning to the same case within " + cfg.maxAwayMinutes + " minutes." });
 
-      const actRows = sortDesc(R.byActivity).filter(([, v]) => v > 0).map(([a, v]) =>
-        [L(a), ...people.map(p => mn((R.byEmpAct[p] || {})[a])), mn(v), R.totalMins ? v / R.totalMins : 0]);
-      actRows.push(["Total", ...people.map(p => mn(R.byEmployee[p])), mn(R.totalMins), 1]);
-      const pc = people.length;
-      r = writeTable(ws, r, "Time by activity (minutes)", ["Activity", ...people, "Total", "% of time"], actRows,
-        { numCols: [...people.map((_, i) => i + 1), pc + 1], pctCols: [pc + 2], totalRow: true });
+      r = writeTable(ws, r, "Total time", ["", "Minutes", "Hours", "Notes"], [
+        ["In the tracker", mn(R.totalMins - R.outsideMins), hm(R.totalMins - R.outsideMins), ""],
+        ["Outside the tracker (estimated)", mn(R.outsideMins), hm(R.outsideMins), ""],
+        ["Staff adjustments (+/−)", mn(A.delta), (A.delta < 0 ? "−" : "") + hm(Math.abs(A.delta)),
+          A.nAdjusted ? A.nAdjusted + " adjusted " + (A.nAdjusted === 1 ? "entry" : "entries") + " in the daily timesheet" : ""],
+        ["Final total", mn(A.final), hm(A.final), ""]
+      ], { numCols: [1], textCols: [2, 3], totalRow: true,
+           note: "Outside time is time away from the tracker before returning to the same case within " + cfg.maxAwayMinutes + " minutes. Staff adjustments come from the daily timesheet below." });
 
-      r = writeTable(ws, r, "Work done", ["Work", "Number done", "Minutes spent", "Average minutes each"],
-        R.summary.map(x => [L(x.label), x.count, mn(x.mins), x.avg === null ? "" : mn(x.avg)]),
-        { numCols: [2, 3], note: "Average minutes each = minutes spent ÷ number done." });
+      const pc = allPeople.length;
+      const actRows = Object.keys(A.byAct).filter(a => A.byAct[a].final || A.byAct[a].tool)
+        .sort((x, y) => A.byAct[y].final - A.byAct[x].final)
+        .map(a => { const b = A.byAct[a];
+          return [L(a), ...allPeople.map(p => mn((A.byEmpAct[p] || {})[a])), mn(b.tool), b.delta ? mn(b.delta) : "", mn(b.final),
+                  A.final ? b.final / A.final : 0, notesText(b.notes)]; });
+      actRows.push(["Total", ...allPeople.map(p => mn(A.byEmp[p])), mn(A.tool), A.delta ? mn(A.delta) : "", mn(A.final), 1, ""]);
+      r = writeTable(ws, r, "Time by activity (minutes)",
+        ["Activity", ...allPeople, "Tool minutes", "Staff adjustments", "Final minutes", "% of time", "Notes"], actRows,
+        { numCols: [...allPeople.map((_, i) => i + 1), pc + 1, pc + 2, pc + 3], pctCols: [pc + 4], textCols: [pc + 5], totalRow: true,
+          note: "Person columns show final minutes." });
 
-      r = writeTable(ws, r, "Daily timesheet (minutes)", ["Date", "Person", "Activity", "Minutes"],
-        Object.entries(R.daily).sort().map(([k, m]) => { const [d, e, a] = k.split("|"); return [PTT.serialToLabel(+d), e, L(a), mn(m)]; }),
-        { numCols: [3] });
+      r = writeTable(ws, r, "Work done",
+        ["Work", "Number done", "Tool minutes", "Staff adjustments", "Final minutes", "Average minutes each", "Notes"],
+        A.summary.map(x => [L(x.label), x.count, mn(x.tool), x.delta ? mn(x.delta) : "", mn(x.final), x.avg === null ? "" : mn(x.avg), notesText(x.notes)]),
+        { numCols: [2, 3, 4, 5], textCols: [6], note: "Average minutes each = final minutes ÷ number done." });
 
-      // estimated vs final time per tracker sheet (all dates)
-      const caseRows = trackerSheets.map(sheet => [sheet, caseTotals(sheet)])
-        .filter(([, t]) => t.cases > 0)
-        .map(([sheet, t]) => [sheet, t.cases, mn(t.est), t.adjusted, mn(t.fin)]);
-      if (caseRows.length) caseRows.push(["Total", ...[1, 2, 3, 4].map(i => mn(caseRows.reduce((a, x) => a + Number(x[i]), 0)))]);
-      r = writeTable(ws, r, "Time per case (all dates)",
-        ["Tracker sheet", "Cases", "Estimated minutes", "Cases adjusted by staff", "Final minutes"],
-        caseRows, { numCols: [2, 4], totalRow: caseRows.length > 0,
-          note: "Final minutes use the time staff entered in Adjusted minutes on the TT_Cases tabs where the tool missed time, and the tool's estimate everywhere else." });
+      // daily timesheet: the place to type corrections
+      const SPARE_DAYS = 5;
+      const dRows = A.rows.map(x => [x.d, x.p, L(x.a), x.tool ? mn(x.tool) : "", x.adj === "" ? "" : x.adj, x.note || "", ""]);
+      for (let i = 0; i < SPARE_DAYS; i++) dRows.push(["", "", "", "", "", "", ""]);
+      const dTot = ["Total", "", "", mn(A.tool), "", "", ""];
+      const dTitle = r;
+      r = writeTable(ws, r, "Daily timesheet (minutes)",
+        ["Date", "Person", "Activity", "Tool minutes", "Adjusted minutes", "Notes", "Final minutes"], dRows.concat([dTot]),
+        { numCols: [3, 4, 6], textCols: [0, 1, 2, 5], totalRow: true,
+          note: "If the tool missed time, type the correct total in Adjusted minutes and the reason in Notes. Use an empty yellow row for time the tool did not record at all (date, initials, activity). Then click Create full report again: the tables above update, and your entries are kept." });
+      const top = dTitle + 1, n = dRows.length, first = top + 2, last = top + 1 + n;   // header row (0-based), data rows (1-based)
+      ws.getRangeByIndexes(top + 1, 0, n, 1).numberFormat = dRows.map(() => ["yyyy-mm-dd"]);
+      ws.getRangeByIndexes(top + 1, 4, n, 2).format.fill.color = INPUT;
+      ws.getRangeByIndexes(top + 1 + n - SPARE_DAYS, 0, SPARE_DAYS, 3).format.fill.color = INPUT;
+      ws.getRangeByIndexes(top + 1, 5, n, 1).format.wrapText = true;
+      ws.getRangeByIndexes(top + 1, 6, n, 1).formulas = dRows.map((_, i) => {
+        const rr = first + i;
+        return ['=IF(AND(D' + rr + '="",E' + rr + '=""),"",IF(E' + rr + '="",D' + rr + ',E' + rr + '))'];
+      });
+      ws.getRangeByIndexes(top + 1, 6, n, 1).format.font.bold = true;
+      ws.getRangeByIndexes(top + 1 + n, 4, 1, 1).formulas = [['=IF(COUNT(E' + first + ':E' + last + ')=0,"",SUM(E' + first + ':E' + last + '))']];
+      ws.getRangeByIndexes(top + 1 + n, 6, 1, 1).formulas = [['=SUM(G' + first + ':G' + last + ')']];
+      ws.getRangeByIndexes(top + 1 + n, 4, 1, 3).numberFormat = [["0.0", "@", "0.0"]];
 
-      await fitColumns(ctx, ws, 3, 8, { 0: 210, d: 70 }, { 0: 300, d: 150 });
+      const nt = ws.getRangeByIndexes(r, 0, 1, 1);
+      nt.values = [["Time per case is on the TT_Cases tabs, one for each sheet of the tracker."]];
+      nt.format.font.set({ italic: true, color: GREY });
+
+      await fitColumns(ctx, ws, 3, pc + 7, { 0: 200, d: 75 }, { 0: 280, d: 150 });
       ws.activate();
       await ctx.sync();
     });
@@ -598,7 +703,7 @@
       const wss = ctx.workbook.worksheets;
       wss.load("items/name");
       await ctx.sync();
-      const doomed = wss.items.filter(w => /^TT_(Log_|Items_|Report$)/.test(w.name));
+      const doomed = wss.items.filter(w => /^TT_(Log_|Items_|Report$|Adjustments$|Cases )/.test(w.name));
       if (doomed.length && doomed.length === wss.items.length) return;
       doomed.forEach(w => { w.visibility = Excel.SheetVisibility.hidden; });
       await ctx.sync();
