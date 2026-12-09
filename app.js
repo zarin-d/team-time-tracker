@@ -220,7 +220,7 @@
     $("saved").textContent = ls ? new Date(ls).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "not yet";
     $("pending").textContent = buffer.log.length + buffer.items.length;
     $("err").textContent = lastError ? "Problem: " + lastError : "";
-    $("diag").textContent = "Clicks seen " + diag.events + (diag.timeouts ? " · delays " + diag.timeouts : "") + " · version 19";
+    $("diag").textContent = "Clicks seen " + diag.events + (diag.timeouts ? " · delays " + diag.timeouts : "") + " · version 21";
   }
 
 
@@ -322,60 +322,86 @@
 
   // ---------- report sheets ----------
   const NAVY = "#1F3864", HEAD = "#1F4E79", LINE = "#D9D9D9", INPUT = "#FFF2CC", GREY = "#595959";
+  const FONT = "Calibri", INK = "#1F1F1F", BORDER = "#BFBFBF", BAND = "#F3F6FA", TOTAL = "#DCE6F1";
   const safeSheet = n => String(n).replace(/[\[\]:*?\/\\]/g, " ").slice(0, 31);
   const colLetter = n => { let x = ""; while (n > 0) { const m = (n - 1) % 26; x = String.fromCharCode(65 + m) + x; n = Math.floor((n - 1) / 26); } return x; };
 
   // writes a titled table; returns the next free row (0-based)
+  // A clean, consistent table:
+  //  - headings: white on dark blue, centred (first column left)
+  //  - text columns (first column + opts.textCols) left-aligned; numbers, hours, dates, % centred
+  //  - thin light-grey borders on every cell, subtle banding, bold total row
   function writeTable(ws, r, title, head, rows, opts) {
     opts = opts || {};
-    const w = head.length;
+    const w = head.length, text = new Set([0, ...(opts.textCols || [])]);
     if (title) {
       const t = ws.getRangeByIndexes(r, 0, 1, 1);
       t.values = [[title]];
-      t.format.font.set({ bold: true, size: 12, color: NAVY });
+      t.format.font.set({ name: FONT, bold: true, size: 13, color: NAVY });
+      t.format.rowHeight = 22;
       r++;
     }
     const h = ws.getRangeByIndexes(r, 0, 1, w);
     h.values = [head];
-    h.format.font.set({ bold: true, color: "#FFFFFF" });
+    h.format.font.set({ name: FONT, bold: true, size: 11, color: "#FFFFFF" });
     h.format.fill.color = HEAD;
     h.format.wrapText = true;
     h.format.verticalAlignment = "Center";
-    h.format.rowHeight = 30;
+    h.format.horizontalAlignment = "Center";
+    h.format.rowHeight = 34;
+    ws.getRangeByIndexes(r, 0, 1, 1).format.horizontalAlignment = "Left";
     const headRow = r;
     r++;
+    let n = 0;
     if (rows.length) {
       const fixed = rows.map(x => { const y = x.slice(0, w); while (y.length < w) y.push(""); return y; });
-      const body = ws.getRangeByIndexes(r, 0, fixed.length, w);
+      n = fixed.length;
+      const body = ws.getRangeByIndexes(r, 0, n, w);
       body.values = fixed;
-      const b = body.format.borders.getItem("InsideHorizontal"); b.color = LINE; b.style = "Continuous";
-      const e = body.format.borders.getItem("EdgeBottom"); e.color = LINE; e.style = "Continuous";
-      (opts.numCols || []).forEach(c => { ws.getRangeByIndexes(r, c, fixed.length, 1).numberFormat = fixed.map(() => [opts.numFormat || "0.0"]); });
-      (opts.pctCols || []).forEach(c => { ws.getRangeByIndexes(r, c, fixed.length, 1).numberFormat = fixed.map(() => ["0%"]); });
+      body.format.font.set({ name: FONT, size: 11, color: INK });
+      body.format.verticalAlignment = "Center";
+      body.format.wrapText = true;
+      (opts.numCols || []).forEach(c => { ws.getRangeByIndexes(r, c, n, 1).numberFormat = fixed.map(() => [opts.numFormat || "0.0"]); });
+      (opts.pctCols || []).forEach(c => { ws.getRangeByIndexes(r, c, n, 1).numberFormat = fixed.map(() => ["0%"]); });
       for (let c = 0; c < w; c++) {
-        const numeric = c > 0 && !(opts.textCols || []).includes(c) && fixed.every(x => x[c] === "" || typeof x[c] === "number");
-        ws.getRangeByIndexes(headRow, c, fixed.length + 1, 1).format.horizontalAlignment = numeric ? "Right" : "Left";
-        ws.getRangeByIndexes(headRow, c, fixed.length + 1, 1).format.indentLevel = 0;
+        ws.getRangeByIndexes(r, c, n, 1).format.horizontalAlignment = text.has(c) ? "Left" : "Center";
+      }
+      for (let i = 1; i < n; i += 2) {                     // banding
+        if (opts.totalRow && i === n - 1) break;
+        ws.getRangeByIndexes(r + i, 0, 1, w).format.fill.color = BAND;
       }
       if (opts.totalRow) {
-        const t = ws.getRangeByIndexes(r + fixed.length - 1, 0, 1, w);
+        const t = ws.getRangeByIndexes(r + n - 1, 0, 1, w);
         t.format.font.bold = true;
-        const top = t.format.borders.getItem("EdgeTop"); top.color = HEAD; top.style = "Continuous";
+        t.format.fill.color = TOTAL;
       }
-      r += fixed.length;
+      r += n;
     } else {
-      ws.getRangeByIndexes(r, 0, 1, 1).values = [["Nothing recorded yet"]];
-      ws.getRangeByIndexes(r, 0, 1, 1).format.font.set({ italic: true, color: GREY });
+      const e = ws.getRangeByIndexes(r, 0, 1, 1);
+      e.values = [["Nothing recorded yet"]];
+      e.format.font.set({ name: FONT, italic: true, color: GREY });
       r++;
     }
+    // borders on the whole table (heading + rows)
+    const all = ws.getRangeByIndexes(headRow, 0, 1 + Math.max(n, 1), w);
+    ["EdgeTop", "EdgeBottom", "EdgeLeft", "EdgeRight", "InsideHorizontal", "InsideVertical"].forEach(k => {
+      const bd = all.format.borders.getItem(k);
+      bd.style = "Continuous"; bd.color = BORDER; bd.weight = "Thin";
+    });
+    if (opts.totalRow && n) {
+      const top = ws.getRangeByIndexes(headRow + n, 0, 1, w).format.borders.getItem("EdgeTop");
+      top.style = "Continuous"; top.color = HEAD; top.weight = "Medium";
+    }
     if (opts.note) {
-      const n = ws.getRangeByIndexes(r, 0, 1, 1);
-      n.values = [[opts.note]];
-      n.format.font.set({ italic: true, size: 9, color: GREY });
+      const nt = ws.getRangeByIndexes(r, 0, 1, 1);
+      nt.values = [[opts.note]];
+      nt.format.font.set({ name: FONT, italic: true, size: 9, color: GREY });
+      nt.format.wrapText = false;
       r++;
     }
     return r + 1;
   }
+
 
   // size columns to their content (titles in column A are ignored), within limits
   async function fitColumns(ctx, ws, firstRow, colCount, minW, maxW) {
@@ -393,9 +419,20 @@
     });
   }
 
+  // consistent widths: first column sized to its longest label, every other column the same width
+  function setWidths(ws, count, firstLabels, other, wide) {
+    const longest = Math.max(12, ...firstLabels.map(x => String(x || "").length));
+    ws.getRange("A:A").format.columnWidth = Math.min(330, Math.max(170, longest * 6.6 + 16));
+    for (let c = 1; c < count; c++) {
+      ws.getRangeByIndexes(0, c, 1, 1).getEntireColumn().format.columnWidth = (wide && wide[c]) || other;
+    }
+  }
+
   function sheetTitle(ws, title, subtitle) {
-    const t = ws.getRange("A1"); t.values = [[title]]; t.format.font.set({ bold: true, size: 16, color: NAVY });
-    const s = ws.getRange("A2"); s.values = [[subtitle]]; s.format.font.set({ size: 10, color: GREY });
+    ws.getRange("A:Y").format.font.name = FONT;
+    const t = ws.getRange("A1"); t.values = [[title]]; t.format.font.set({ name: FONT, bold: true, size: 18, color: NAVY });
+    t.format.rowHeight = 28;
+    const s = ws.getRange("A2"); s.values = [[subtitle]]; s.format.font.set({ name: FONT, size: 10, color: GREY });
     ws.showGridlines = false;
   }
 
@@ -563,7 +600,7 @@
         ["Staff adjustments (+/−)", mn(A.delta), (A.delta < 0 ? "−" : "") + hm(Math.abs(A.delta)),
           A.nAdjusted ? A.nAdjusted + " adjusted " + (A.nAdjusted === 1 ? "entry" : "entries") + " in the daily timesheet" : ""],
         ["Final total", mn(A.final), hm(A.final), ""]
-      ], { numCols: [1], textCols: [2, 3], totalRow: true,
+      ], { numCols: [1], textCols: [3], totalRow: true,
            note: "Outside time is time away from the tracker before returning to the same case within " + cfg.maxAwayMinutes + " minutes. Staff adjustments come from the daily timesheet below." });
 
       const pc = allPeople.length;
@@ -593,7 +630,7 @@
       const dTitle = r;
       r = writeTable(ws, r, "Daily timesheet (minutes)",
         ["Date", "Person", "Activity", "Tool minutes", "Adjusted minutes", "Notes", "Final minutes"], dRows.concat([dTot]),
-        { numCols: [3, 4, 6], textCols: [0, 1, 2, 5], totalRow: true,
+        { numCols: [3, 4, 6], textCols: [1, 2, 5], totalRow: true,
           note: "This is the only place to make corrections. If the tool missed time, type the correct total in Adjusted minutes and the reason in Notes. Use an empty yellow row for time the tool did not record at all (date, initials, activity from the list). The tables above update straight away, and your entries are kept when the report is rebuilt." });
       const top = dTitle + 1, n = dRows.length, first = top + 2, last = top + 1 + n;   // header row (0-based), data rows (1-based)
       ws.getRangeByIndexes(top + 1, 0, n, 1).numberFormat = dRows.map(() => ["yyyy-mm-dd"]);
@@ -662,7 +699,9 @@
       nt.values = [["Time per case is on the TT_Cases tabs, one for each sheet of the tracker."]];
       nt.format.font.set({ italic: true, color: GREY });
 
-      await fitColumns(ctx, ws, 3, pc + 7, { 0: 200, d: 75 }, { 0: 280, d: 150 });
+      const firstCol = ["Outside the tracker (estimated)", ...actLabels, ...A.summary.map(x => L(x.label))];
+      setWidths(ws, Math.max(pc + 6, 7), firstCol, 130);
+      ws.getRange("A1:A2").format.wrapText = false;
       ws.activate();
       await ctx.sync();
     });
@@ -705,7 +744,7 @@
         const sum = i => mn(rows.reduce((t, x) => t + (Number(x[i]) || 0), 0));
         const totals = ["Total", sum(1), sum(2), "", "", "", "", ...usedActs.map((_, i) => sum(7 + i)), "", "", ""];
         writeTable(ws, top, null, head, rows.concat([totals]),
-          { numCols: [1, 2, 3, 5, ...usedActs.map((_, i) => 7 + i)], textCols: [0, 4], totalRow: true });
+          { numCols: [1, 2, 3, 5, ...usedActs.map((_, i) => 7 + i)], textCols: [4, 7 + usedActs.length], totalRow: true });
 
         const n = rows.length, first = top + 2, last = top + 1 + n;   // 1-based Excel rows of the data
         ws.getRangeByIndexes(top + 1, 0, n, 1).numberFormat = rows.map(() => ["@"]);           // File IDs as typed
@@ -725,7 +764,8 @@
         ws.getRangeByIndexes(top + 1 + n, 3, 1, 1).formulas = [['=IF(COUNT(D' + first + ':D' + last + ')=0,"",SUM(D' + first + ':D' + last + '))']];
         ws.getRangeByIndexes(top + 1 + n, 5, 1, 2).formulas = [['=SUM(F' + first + ':F' + last + ')', '=SUM(G' + first + ':G' + last + ')']];
         ws.getRangeByIndexes(top + 1 + n, 5, 1, 2).numberFormat = [["0.0", "0"]];
-        await fitColumns(ctx, ws, top, head.length, { 0: 70, 4: 220, d: 75 }, { 0: 110, 4: 320, d: 150 });
+        setWidths(ws, head.length, ["File ID", "Total"], 105, { 4: 240 });
+        ws.getRange("A1:A3").format.wrapText = false;
         ws.freezePanes.freezeAt(ws.getRange("A1:A" + (top + 1)));
         await ctx.sync();
       });
