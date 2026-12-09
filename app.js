@@ -220,7 +220,7 @@
     $("saved").textContent = ls ? new Date(ls).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "not yet";
     $("pending").textContent = buffer.log.length + buffer.items.length;
     $("err").textContent = lastError ? "Problem: " + lastError : "";
-    $("diag").textContent = "Clicks seen " + diag.events + (diag.timeouts ? " · delays " + diag.timeouts : "") + " · version 15";
+    $("diag").textContent = "Clicks seen " + diag.events + (diag.timeouts ? " · delays " + diag.timeouts : "") + " · version 16";
   }
 
 
@@ -352,7 +352,11 @@
       const e = body.format.borders.getItem("EdgeBottom"); e.color = LINE; e.style = "Continuous";
       (opts.numCols || []).forEach(c => { ws.getRangeByIndexes(r, c, fixed.length, 1).numberFormat = fixed.map(() => [opts.numFormat || "0.0"]); });
       (opts.pctCols || []).forEach(c => { ws.getRangeByIndexes(r, c, fixed.length, 1).numberFormat = fixed.map(() => ["0%"]); });
-      for (let c = 1; c < w; c++) ws.getRangeByIndexes(headRow, c, fixed.length + 1, 1).format.horizontalAlignment = "Right";
+      for (let c = 0; c < w; c++) {
+        const numeric = c > 0 && !(opts.textCols || []).includes(c) && fixed.every(x => x[c] === "" || typeof x[c] === "number");
+        ws.getRangeByIndexes(headRow, c, fixed.length + 1, 1).format.horizontalAlignment = numeric ? "Right" : "Left";
+        ws.getRangeByIndexes(headRow, c, fixed.length + 1, 1).format.indentLevel = 0;
+      }
       if (opts.totalRow) {
         const t = ws.getRangeByIndexes(r + fixed.length - 1, 0, 1, w);
         t.format.font.bold = true;
@@ -373,10 +377,59 @@
     return r + 1;
   }
 
+  // size columns to their content (titles in column A are ignored), within limits
+  async function fitColumns(ctx, ws, firstRow, colCount, minW, maxW) {
+    const cols = [];
+    for (let c = 0; c < colCount; c++) {
+      const rg = ws.getRangeByIndexes(firstRow, c, 1, 1).getEntireColumn();
+      cols.push(rg);
+    }
+    ws.getRangeByIndexes(firstRow, 0, 1, colCount).getEntireColumn().format.autofitColumns();
+    cols.forEach(rg => rg.format.load("columnWidth"));
+    await ctx.sync();
+    cols.forEach((rg, c) => {
+      const w = rg.format.columnWidth;
+      rg.format.columnWidth = Math.max(minW[c] || minW.d, Math.min(maxW[c] || maxW.d, w + 12));
+    });
+  }
+
   function sheetTitle(ws, title, subtitle) {
     const t = ws.getRange("A1"); t.values = [[title]]; t.format.font.set({ bold: true, size: 16, color: NAVY });
     const s = ws.getRange("A2"); s.values = [[subtitle]]; s.format.font.set({ size: 10, color: GREY });
     ws.showGridlines = false;
+  }
+
+  // confirmed minutes and notes already typed on the TT_Cases tabs, by tracker sheet and File ID
+  async function readConfirmed(sheetNames) {
+    const out = {};
+    await Excel.run(async ctx => {
+      const wss = ctx.workbook.worksheets;
+      wss.load("items/name");
+      await ctx.sync();
+      const parts = [];
+      wss.items.filter(w => w.name.startsWith("TT_Cases ")).forEach(w => {
+        const u = w.getUsedRangeOrNullObject(true);
+        u.load("values");
+        parts.push([w.name, u]);
+      });
+      await ctx.sync();
+      parts.forEach(([name, u]) => {
+        if (u.isNullObject) return;
+        const vals = u.values;
+        const hi = vals.findIndex(row => String(row[0]).trim() === "File ID");
+        if (hi < 0) return;
+        const ci = vals[hi].indexOf("Confirmed minutes"), ni = vals[hi].indexOf("Notes");
+        const sheet = sheetNames.find(sn => safeSheet("TT_Cases " + sn) === name) || name.replace(/^TT_Cases /, "");
+        const m = out[sheet] = {};
+        for (let i = hi + 1; i < vals.length; i++) {
+          const f = String(vals[i][0]).trim();
+          if (!f || f === "Total") continue;
+          const c = ci >= 0 ? vals[i][ci] : "", no = ni >= 0 ? vals[i][ni] : "";
+          if (c !== "" || no !== "") m[f] = { c, no };
+        }
+      });
+    });
+    return out;
   }
 
   async function writeReportSheet() {
@@ -384,6 +437,7 @@
     const R = await getReport();
     const { logs } = await readAll();
     const cases = PTT.buildCases(logs);
+    const kept = await readConfirmed(Object.keys(cases));
     const periodText = $("period").options[$("period").selectedIndex].text;
     const people = Object.keys(R.byEmployee).sort();
     const stamp = new Date().toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
@@ -418,12 +472,31 @@
         Object.entries(R.daily).sort().map(([k, m]) => { const [d, e, a] = k.split("|"); return [PTT.serialToLabel(+d), e, L(a), mn(m)]; }),
         { numCols: [3] });
 
-      const n = ws.getRangeByIndexes(r, 0, 1, 1);
-      n.values = [["Time per case is on the TT_Cases tabs, one for each sheet of the tracker."]];
-      n.format.font.set({ italic: true, color: GREY });
+      // confirmed vs estimated, per tracker sheet (all dates; confirmed minutes come from the TT_Cases tabs)
+      const caseRows = Object.keys(cases).sort().map(sheet => {
+        const files = Object.keys(cases[sheet]);
+        const k = kept[sheet] || {};
+        const est = files.reduce((t, f) => t + cases[sheet][f].mins, 0);
+        const confirmedFiles = Object.keys(k).filter(f => k[f].c !== "" && !isNaN(Number(k[f].c)));
+        const conf = confirmedFiles.reduce((t, f) => t + Number(k[f].c), 0);
+        const estOfConfirmed = confirmedFiles.reduce((t, f) => t + (cases[sheet][f] ? cases[sheet][f].mins : 0), 0);
+        const withNotes = Object.keys(k).filter(f => String(k[f].no).trim() !== "").length;
+        return [sheet, files.length, mn(est), confirmedFiles.length, confirmedFiles.length ? mn(estOfConfirmed) : "",
+                confirmedFiles.length ? mn(conf) : "", withNotes];
+      });
+      if (caseRows.length) {
+        const tot = ["Total", ...[1, 2, 3, 4, 5, 6].map(i => {
+          const vals = caseRows.map(x => x[i]).filter(v => v !== "");
+          return vals.length ? mn(vals.reduce((a, b) => a + Number(b), 0)) : "";
+        })];
+        caseRows.push(tot);
+      }
+      r = writeTable(ws, r, "Time per case: estimated and confirmed (all dates)",
+        ["Tracker sheet", "Cases worked", "Estimated minutes", "Cases confirmed", "Estimated (confirmed cases)", "Confirmed minutes", "Cases with notes"],
+        caseRows, { numCols: [2, 4, 5], totalRow: caseRows.length > 0,
+          note: "Confirmed minutes and notes are entered per case on the TT_Cases tabs. Comparing the two estimated and confirmed columns shows how accurate the tool is." });
 
-      ws.getRange("A:A").format.columnWidth = 260;
-      ws.getRange("B:H").format.columnWidth = 95;
+      await fitColumns(ctx, ws, 3, 8, { 0: 210, d: 70 }, { 0: 300, d: 150 });
       ws.activate();
       await ctx.sync();
     });
@@ -432,29 +505,10 @@
     for (const sheet of Object.keys(cases).sort()) {
       const name = safeSheet("TT_Cases " + sheet);
       await Excel.run(async ctx => {
-        const keep = {};
+        const keep = kept[sheet] || {};
         const old = ctx.workbook.worksheets.getItemOrNullObject(name);
         await ctx.sync();
-        if (!old.isNullObject) {
-          const u = old.getUsedRangeOrNullObject(true);
-          u.load("values");
-          await ctx.sync();
-          if (!u.isNullObject) {
-            const vals = u.values;
-            const hi = vals.findIndex(row => String(row[0]).trim() === "File ID");
-            if (hi >= 0) {
-              const ci = vals[hi].indexOf("Confirmed minutes"), ni = vals[hi].indexOf("Notes");
-              for (let i = hi + 1; i < vals.length; i++) {
-                const f = String(vals[i][0]).trim();
-                if (!f || f === "Total") continue;
-                const c = ci >= 0 ? vals[i][ci] : "", no = ni >= 0 ? vals[i][ni] : "";
-                if (c !== "" || no !== "") keep[f] = { c, no };
-              }
-            }
-          }
-          old.delete();
-          await ctx.sync();
-        }
+        if (!old.isNullObject) { old.delete(); await ctx.sync(); }
         const ws = ctx.workbook.worksheets.add(name);
         sheetTitle(ws, "Time per case – " + sheet,
           "All time recorded for cases on the “" + sheet + "” sheet   ·   Updated " + stamp +
@@ -466,38 +520,28 @@
         const usedActs = actNames.filter(a => files.some(f => cases[sheet][f] && cases[sheet][f].acts[a]));
         const block = cfg.billingBlockMinutes || 15;
         const head = ["File ID", "Estimated minutes", "Outside tracker (est.)", "Rounded to " + block + " min",
-                      "Confirmed minutes", "Difference", "Notes", ...usedActs.map(L), "People", "First worked", "Last worked"];
+                      "Confirmed minutes", "Notes", ...usedActs.map(L), "People", "First worked", "Last worked"];
         const top = 3;   // 0-based header row
         const rows = files.map(f => {
           const c = cases[sheet][f] || { mins: 0, outside: 0, acts: {}, people: new Set(), first: 0, last: 0 };
           const k = keep[f] || { c: "", no: "" };
-          return [f, mn(c.mins), mn(c.outside), Math.round(c.mins / block) * block, k.c, "", k.no,
+          return [f, mn(c.mins), mn(c.outside), Math.round(c.mins / block) * block, k.c, k.no,
                   ...usedActs.map(a => c.acts[a] ? mn(c.acts[a]) : ""), [...c.people].join(", "),
                   c.first ? PTT.serialToLabel(c.first) : "", c.last ? PTT.serialToLabel(c.last) : ""];
         });
         const totals = ["Total", mn(rows.reduce((t, x) => t + (x[1] || 0), 0)), mn(rows.reduce((t, x) => t + (x[2] || 0), 0)),
-                        rows.reduce((t, x) => t + (x[3] || 0), 0), "", "", "", ...usedActs.map((a, i) => mn(rows.reduce((t, x) => t + (Number(x[7 + i]) || 0), 0))), "", "", ""];
-        writeTable(ws, top, null, head, rows.concat([totals]), { numCols: [1, 2, ...usedActs.map((_, i) => 7 + i)], totalRow: true });
+                        rows.reduce((t, x) => t + (x[3] || 0), 0), "", "", ...usedActs.map((a, i) => mn(rows.reduce((t, x) => t + (Number(x[6 + i]) || 0), 0))), "", "", ""];
+        writeTable(ws, top, null, head, rows.concat([totals]), { numCols: [1, 2, 4, ...usedActs.map((_, i) => 6 + i)], textCols: [5], totalRow: true });
 
         const n = rows.length;
         if (n) {
-          // Difference = confirmed - estimated (blank until confirmed)
-          ws.getRangeByIndexes(top + 1, 5, n, 1).formulas = rows.map((_, i) => {
-            const rr = top + 2 + i;
-            return ['=IF(E' + rr + '="","",E' + rr + '-B' + rr + ')'];
-          });
-          ws.getRangeByIndexes(top + 1, 5, n, 1).numberFormat = rows.map(() => ["0.0"]);
           ws.getRangeByIndexes(top + 1, 4, n, 1).format.fill.color = INPUT;
-          ws.getRangeByIndexes(top + 1, 6, n, 1).format.fill.color = INPUT;
-          ws.getRangeByIndexes(top + 1, 6, n, 1).format.horizontalAlignment = "Left";
-          ws.getRangeByIndexes(top + 1, 0, n + 1, 1).format.horizontalAlignment = "Left";
+          ws.getRangeByIndexes(top + 1, 5, n, 1).format.fill.color = INPUT;
+          ws.getRangeByIndexes(top + 1, 5, n, 1).format.wrapText = true;
           const last = top + 2 + n - 1;
           ws.getRangeByIndexes(top + 1 + n, 4, 1, 1).formulas = [['=IF(COUNT(E' + (top + 2) + ':E' + last + ')=0,"",SUM(E' + (top + 2) + ':E' + last + '))']];
         }
-        ws.getRange("A:A").format.columnWidth = 80;
-        ws.getRangeByIndexes(0, 1, 1, 6).format.columnWidth = 90;
-        ws.getRangeByIndexes(0, 6, 1, 1).format.columnWidth = 200;
-        ws.getRangeByIndexes(0, 7, 1, usedActs.length + 3).format.columnWidth = 95;
+        await fitColumns(ctx, ws, top, head.length, { 0: 70, 5: 220, d: 75 }, { 0: 110, 5: 320, d: 150 });
         ws.freezePanes.freezeAt(ws.getRange("A1:A" + (top + 1)));
         await ctx.sync();
       });
